@@ -180,6 +180,13 @@
       "nudge": true
     },
     {
+      "id": "qrencode",
+      "check": { "bin": "qrencode" },
+      "pkg": ["qrencode"],
+      "why": "the Wi-Fi share QR card — the card reports that qrencode is missing",
+      "nudge": true
+    },
+    {
       "id": "kitty",
       "check": { "bin": "kitty" },
       "pkg": ["kitty"],
@@ -196,6 +203,12 @@
       "check": { "bin": "fastfetch" },
       "pkg": ["fastfetch"],
       "why": "the recoloured system readout (needs `~/.config/fastfetch/config.jsonc.in`)"
+    },
+    {
+      "id": "pipewire",
+      "check": { "bin": "pipewire" },
+      "pkg": ["pipewire"],
+      "why": "the audio EQ — it runs a dedicated filter-chain instance; playback and the mixer still work without it"
     },
     {
       "id": "hypridle",

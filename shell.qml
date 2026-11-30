@@ -32,6 +32,13 @@ ShellRoot {
     property string openSurface: ""
     property string peekMon: ""
 
+    /** The waybar display shows live CPU/RAM/temp, so its polls stay on while it is the active face. */
+    Binding {
+        target: Sysmon
+        property: "ambient"
+        value: Flags.mainDisplay === "waybar"
+    }
+
     /**
      * Battery notification latches, change-triggered by UPower (never polled).
      * Low battery escalates down the levels — 25% then 20% fire once each as a
@@ -249,6 +256,9 @@ ShellRoot {
     IpcHandler {
         target: "ukishima"
         function mixer(mon: string): void { root.toggleSurface(mon, "mixer"); }
+        function sound(mon: string): void { root.toggleSurface(mon, "sound"); }
+        function eq(): void { Sound.setEq(!Sound.eq); }
+        function eqMode(name: string): void { Sound.pick(name); }
         function calendar(mon: string): void { root.toggleSurface(mon, "calendar"); }
         function launcher(mon: string): void {
             const m = (mon && mon.length > 0) ? mon : Wm.focusedScreenName();
@@ -294,7 +304,20 @@ ShellRoot {
                 root.toggleSurface(mon, "media");
         }
         function peek(mon: string): void { root.peek(mon); }
-        function hide(): void { root.close(); }
+        function hide(): void {
+            WifiShare.hide();
+            root.close();
+        }
+
+        /**
+         * Wi-Fi share card. Empty interface lets scripts/wifi-qr.sh pick the
+         * default-route Wi-Fi device, so this works without opening the Wi-Fi
+         * surface first.
+         */
+        function wifiQr(mon: string): void {
+            const m = (mon && mon.length > 0) ? mon : Wm.focusedScreenName();
+            WifiShare.toggle(m, "");
+        }
 
         /**
          * Memory saver door: drop every closed surface on every monitor right
@@ -341,7 +364,7 @@ ShellRoot {
             readonly property real restFaceH: 44 * s
 
                         /** Trimming the reserved band below the pill's bottom lets windows climb, so App gap sets the pill-to-window air without touching the desktop gaps_out. The strip face docks flush to the screen top (its own topGap is zero), so it never adds the margin. */
-            readonly property real reservedH: Flags.mainDisplay === "strip"
+            readonly property real reservedH: (Flags.mainDisplay === "strip" || Flags.mainDisplay === "waybar")
                 ? Math.max(0, restFaceH - 12 * (1 - Flags.appGap) * s)
                 : Math.max(0, restFaceH + topGap - 12 * (1 - Flags.appGap) * s)
 
@@ -438,7 +461,9 @@ ShellRoot {
             readonly property real topGap: 8 * Flags.topGap * s
             readonly property string surface: root.openMon === modelData.name ? root.openSurface : ""
             readonly property bool surfaceOpen: surface.length > 0
-            readonly property bool modal: surfaceOpen || pill.held || pill.quickChoosing || pill.expandLatch || pickerHere
+            /** The Wi-Fi share card is up on this monitor. */
+            readonly property bool qrHere: WifiShare.open && WifiShare.monitor === modelData.name
+            readonly property bool modal: surfaceOpen || qrHere || pill.held || pill.quickChoosing || pill.expandLatch || pickerHere
 
             /**
              * True on the one window whose dropdown spawned the centred picker.
@@ -467,12 +492,12 @@ ShellRoot {
             color: "transparent"
             exclusionMode: ExclusionMode.Ignore
             WlrLayershell.layer: WlrLayer.Overlay
-            WlrLayershell.keyboardFocus: ((surfaceOpen || pill.quickChoosing || pickerHere)) ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+            WlrLayershell.keyboardFocus: ((surfaceOpen || qrHere || pill.quickChoosing || pickerHere)) ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
             WlrLayershell.namespace: "ukishima"
 
             anchors { top: true; left: true; right: true; bottom: true }
 
-            mask: monFullscreen ? hiddenRegion : (modal && !FileTray.dragging ? fullRegion : (pill.mode === "game" ? pillRegion : (Flags.autoHide ? (pill.revealSession || pill.transientLive ? revealPillRegion : (pill.expanded ? pillRegion : revealRegion)) : pillRegion)))
+            mask: qrHere ? fullRegion : (monFullscreen ? hiddenRegion : (modal && !FileTray.dragging ? fullRegion : (pill.mode === "game" ? pillRegion : (pill.waybar && pill.toastActive ? toastRegion : (Flags.autoHide ? (pill.revealSession || pill.transientLive ? revealPillRegion : (pill.expanded ? pillRegion : revealRegion)) : pillRegion)))))
             Region { id: hiddenRegion }
 
             /**
@@ -487,7 +512,8 @@ ShellRoot {
              */
             Region {
                 id: revealRegion
-                readonly property real revealW: pill.stripBar ? Math.max(420 * pill.s, pill.stripFaceW) : 420 * pill.s
+                readonly property real revealW: pill.waybar ? overlay.width
+                    : (pill.stripBar ? Math.max(420 * pill.s, pill.stripFaceW) : 420 * pill.s)
                 readonly property real revealH: 10 * pill.s
                 x: Math.max(0, overlay.width / 2 - revealW / 2)
                 y: 0
@@ -525,6 +551,38 @@ ShellRoot {
                     height: pillRegion.height
                 }
             }
+
+            /**
+             * Waybar keeps the bar live while a toast hangs below it, so the
+             * input mask covers both the bar and the detached card. With
+             * auto-hide the bar is off-screen, so its slice is dropped and only
+             * the centred card stays interactive.
+             */
+            Region {
+                id: toastRegion
+
+                Region {
+                    x: pillRegion.x
+                    y: pillRegion.y
+                    width: pill.hidden ? 0 : pillRegion.width
+                    height: pill.hidden ? 0 : pillRegion.height
+                }
+                /* Keep the reveal strip live: with auto-hide the bar sits off-screen
+                   behind the toast, so this is the only way to pull it back and reach
+                   the chevron. */
+                Region {
+                    x: revealRegion.x
+                    y: revealRegion.y
+                    width: revealRegion.width
+                    height: revealRegion.height
+                }
+                Region {
+                    x: pill.x + pill.toastX
+                    y: pill.y + pill.toastScreenY
+                    width: pill.toastCardW
+                    height: pill.toastCardH
+                }
+            }
             Region {
                 id: fullRegion
                 width: overlay.width
@@ -540,16 +598,33 @@ ShellRoot {
                         ScreenRec.quickChoosing = false;
                         ScreenRec.quickScreenChoosing = false;
                     } else if (overlay.surfaceOpen) {
-                        var inside = mouse.x >= pillRegion.x && mouse.x <= pillRegion.x + pillRegion.width
+                        const insideBar = mouse.x >= pillRegion.x && mouse.x <= pillRegion.x + pillRegion.width
                             && mouse.y >= pillRegion.y && mouse.y <= pillRegion.y + pillRegion.height;
-                        if (!inside)
+                        const insidePopup = pill.waybar
+                            && mouse.x >= pill.waybarPopupX && mouse.x <= pill.waybarPopupX + pill.waybarPopupW
+                            && mouse.y >= pill.waybarPopupY && mouse.y <= pill.waybarPopupY + pill.waybarPopupH;
+                        if (!insideBar && !insidePopup)
                             root.close();
-                        else if (mouse.y <= pillRegion.y + 40 * pill.s)
+                        else if (pill.waybar && insidePopup && mouse.y <= pill.waybarPopupY + 40 * pill.s)
                             pill.surfaceBack();
+                        else if (!pill.waybar && insideBar && mouse.y <= pillRegion.y + 40 * pill.s)
+                            pill.surfaceBack();
+                        else if (pill.waybar && insideBar) {
+                            /* The bar background under a waybar popup is not a
+                               module (modules consume their own clicks first), so
+                               a press there dismisses the card like any other
+                               click-away instead of being swallowed. */
+                            pill.closeWaybarDrawer();
+                            root.close();
+                        }
                     } else {
-                        pill.pinned = false;
-                        pill.expandLatch = false;
-                        root.peekMon = "";
+                        if (pill.waybarDrawer) {
+                            pill.closeWaybarDrawer();
+                        } else {
+                            pill.pinned = false;
+                            pill.expandLatch = false;
+                            root.peekMon = "";
+                        }
                     }
                 }
             }
@@ -705,7 +780,7 @@ ShellRoot {
                  */
                 DropArea {
                     id: stripDrop
-                    width: pill.stripBar ? Math.max(420 * overlay.s, pill.width) : 420 * overlay.s
+                    width: (pill.stripBar || pill.waybar) ? Math.max(420 * overlay.s, pill.width) : 420 * overlay.s
                     height: 8 * overlay.s
                     anchors.horizontalCenter: parent.horizontalCenter
                     anchors.top: parent.top
@@ -732,7 +807,7 @@ ShellRoot {
                 Pill {
                     id: pill
                     anchors.top: parent.top
-                    anchors.topMargin: (pill.stripBar || pill.mode === "game") ? 0 : overlay.topGap
+                    anchors.topMargin: (pill.stripBar || pill.waybar || pill.mode === "game") ? 0 : overlay.topGap
                     anchors.horizontalCenter: parent.horizontalCenter
 
                     Behavior on anchors.topMargin {
@@ -748,7 +823,7 @@ ShellRoot {
                     surface: overlay.surface
                     forcePinned: root.peekMon === overlay.modelData.name
 
-                    opacity: (overlay.monFullscreen && !pill.transientLive) ? 0 : (osdPopup.active ? 0 : 1)
+                    opacity: (overlay.monFullscreen && !pill.transientLive) ? 0 : (osdPopup.active && !pill.waybar ? 0 : 1)
                     Behavior on opacity {
                         NumberAnimation {
                             duration: Motion.pillMorph
@@ -774,12 +849,22 @@ ShellRoot {
                 OsdPopup {
                     id: osdPopup
                     anchors.top: parent.top
-                    anchors.topMargin: (pill.stripBar || pill.mode === "game") ? 0 : overlay.topGap
-                    anchors.horizontalCenter: parent.horizontalCenter
+                    anchors.topMargin: (pill.stripBar || pill.mode === "game") ? 0
+                        : (pill.waybar ? (pill.hidden ? 12 * overlay.s : pill.restH + 8 * overlay.s) : overlay.topGap)
+                    /** Follow the bar's own slide when auto-hide pulls it off the top. */
+                    Behavior on anchors.topMargin {
+                        NumberAnimation {
+                            duration: Motion.pillMorph
+                            easing.type: Motion.pillEase
+                            easing.bezierCurve: Motion.morphCurve
+                        }
+                    }
+                    /** Centred under the bar. */
+                    x: (parent.width - width) / 2
                     s: overlay.s
                     screenName: overlay.modelData.name
                     expanded: pill.expanded
-                    topFlat: (pill.mode === "game" || pill.stripBar) ? 1 : 0
+                    workspaceFlash: !pill.waybar
                     suppressed: overlay.surfaceOpen || pill.held || pill.quickChoosing
                         || pill.quickCounting || pill.mode === "game" || (pill.toastActive && Notifs.toastCritical)
                 }
@@ -793,6 +878,22 @@ ShellRoot {
                     anchors.fill: parent
                     s: overlay.s
                     active: overlay.pickerHere
+                }
+                WifiQrOverlay {
+                    anchors.fill: parent
+                    z: 6500
+                    s: overlay.s
+                    screenName: overlay.modelData.name
+                    iface: WifiShare.iface
+                    active: WifiShare.open && WifiShare.monitor === overlay.modelData.name
+                }
+            }
+
+            Connections {
+                target: WifiShare
+                function onOpenChanged() {
+                    if (!WifiShare.open && WifiShare.monitor === overlay.modelData.name)
+                        focusScope.forceActiveFocus();
                 }
             }
 

@@ -6,11 +6,12 @@ import Quickshell.Io
 /**
  * System-vitals backend for the 系 SYSTEM surface. Polls CPU, memory, swap,
  * network, disk and (when a discrete GPU is present) GPU load, temperature and
- * VRAM, exposing them as live properties the surface binds to. Polling only runs
- * while `open` is true, on three decoupled cadences so a slow source never
- * stalls the dials: the cheap /proc and hwmon reads refresh every 500ms, the GPU
- * query every 1s, and disk plus uptime every 5s. Opening the surface primes all
- * three at once so the dials are populated immediately.
+ * VRAM, exposing them as live properties the surface binds to. The cheap /proc
+ * and hwmon reads refresh every 500ms while the surface is open (1s in the
+ * ambient waybar, which only draws CPU/memory/temp); the GPU query and the
+ * disk/uptime reads run only while the surface is open, on 1s and 5s cadences.
+ * Opening the surface primes all of them at once so the dials populate
+ * immediately.
  *
  * CPU load is a two-sample delta of /proc/stat (busy vs total jiffies); network
  * rates are a two-sample delta of /proc/net/dev summed over every interface but
@@ -25,6 +26,12 @@ Singleton {
     id: root
 
     property bool open: false
+    /**
+     * Keep polling for a surface that is always on screen, like the waybar
+     * display's load cluster. `open` remains the SYSTEM surface's own gate, so
+     * closing that surface never stops an ambient bar from refreshing.
+     */
+    property bool ambient: false
 
     property int cpu: 0
     property int cpuTemp: -1
@@ -114,12 +121,17 @@ Singleton {
         prevRx = 0;
         prevNetTime = 0;
         fastProc.running = true;
+        /* An ambient waybar only draws CPU/memory/temp, so the GPU and
+           disk/uptime polls are primed only for the SYSTEM surface itself. */
+        if (!root.open)
+            return;
         if (hasGpu)
             gpuProc.running = true;
         slowProc.running = true;
     }
 
     onOpenChanged: if (open) primeAll()
+    onAmbientChanged: if (ambient) primeAll()
 
     function fmtUptime(sec) {
         var d = Math.floor(sec / 86400);
@@ -160,7 +172,7 @@ Singleton {
                 }
                 if (root.gpuVendor.length === 0)
                     root.gpuVendor = "none";
-                if (root.open)
+                if (root.open || root.ambient)
                     root.primeAll();
             }
         }
@@ -274,8 +286,10 @@ Singleton {
     }
 
     Timer {
-        interval: 500
-        running: root.open
+        /* 500ms keeps the SYSTEM surface's dials lively; the ambient waybar only
+           draws integer CPU/temp, so it can refresh at 1s. */
+        interval: root.open ? 500 : 1000
+        running: root.open || root.ambient
         repeat: true
         onTriggered: if (!fastProc.running) fastProc.running = true
     }

@@ -26,6 +26,7 @@ Singleton {
     property alias wallpaperDir: adapter.wallpaperDir
     property alias wallpaperFit: adapter.wallpaperFit
     property alias wallpaperFps: adapter.wallpaperFps
+    property alias wallpaperTransition: adapter.wallpaperTransition
     property alias uiScale: adapter.uiScale
     //* The dock's own UI scale, independent of the pill's `uiScale`.
     property alias dockUiScale: adapter.dockUiScale
@@ -106,6 +107,13 @@ Singleton {
     property alias styleSysmon: adapter.styleSysmon
     property alias styleScratch: adapter.styleScratch
     property alias styleLock: adapter.styleLock
+    //* Chrome variant for the "waybar" display: "flat" (edge-to-edge slab),
+    //* "rail" (two edge notches with the clock floating between), "islands" (no
+    //* slab, three floating group islands), "capsule" (one content-hugging centred
+    //* island) or "minimal" (modules over the wallpaper, no chrome). Only shown
+    //* while
+    //* waybar is selected.
+    property alias styleWaybar: adapter.styleWaybar
 
     //* Right-click walk: the bar opens the collapsed pill, the media surface
     //* and the timer as its three fixed stops, then these two, wrapping back to
@@ -177,7 +185,7 @@ Singleton {
             property bool keepAwake: false
             property bool time12h: false
             property bool clockSeconds: false
-            //* Collapsed-pill face: "minimal" (glyph + time), "classic" (date + time), "system" (weekday, time, workspace, layout, battery), "status" (workspace bars, time, wifi bars, battery icon) or "strip" (full-width top bar).
+            //* Collapsed-pill face: "minimal" (glyph + time), "classic" (date + time), "system" (weekday, time, workspace, layout, battery), "status" (workspace bars, time, wifi bars, battery icon), "strip" (compact top-centre notch) or "waybar" (edge-to-edge top bar: workspaces + load left, clock centre, audio/radios/battery/inbox right, chevron to expand).
             property string mainDisplay: "minimal"
             //* What the media card's Expand control opens: "media" keeps the surface as the main screen, "pill" swaps to the expanded pill. With auto-hide off, "media" also makes hovering the resting pill grow into the player.
             property string expandTo: "pill"
@@ -191,6 +199,10 @@ Singleton {
             property string wallpaperFit: "crop"
             //* Live wallpaper playback FPS: 15/24/30/60 fps for mpvpaper video wallpapers.
             property int wallpaperFps: 60
+            //* awww transition used when a wallpaper is applied: none/simple/fade/
+            // left/right/top/bottom/wipe/wave/grow/center/outer/random. Defaults
+            // to wave at awww's normal speed.
+            property string wallpaperTransition: "wave"
             property real uiScale: 1
             property real dockUiScale: 1
             property bool reduceMotion: false
@@ -261,6 +273,7 @@ Singleton {
             property string styleSysmon: "default"
             property string styleScratch: "default"
             property string styleLock: "default"
+            property string styleWaybar: "flat"
             //* Drop closed surfaces after their own idle tier instead of holding them in RAM all session.
             property bool memorySaver: true
             //* Wallpaper-tier idle in seconds when memorySaver is on; the other tiers scale off it.

@@ -6,6 +6,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Networking
 import Quickshell.Bluetooth
+import Quickshell.Services.Pipewire
 import "Singletons"
 import "components"
 import "surfaces"
@@ -60,6 +61,7 @@ Item {
         // heaviest, evict first
         wallpaper:   unloadS * 1000,
         mixer:       unloadS * 1000,
+        sound:       unloadS * 1000,
         // thirsty frequent fliers: one generous reset, then reclaim
         clipboard:   unloadS * 2 * 1000,
         media:       unloadS * 2 * 1000,
@@ -97,6 +99,28 @@ Item {
         if (pill.prevSurface.length > 0 && pill.prevSurface !== pill.surface)
             pill.scheduleUnload(pill.prevSurface);
         pill.prevSurface = pill.surface;
+        /* Build the loader before waybarPopupSize runs. If the size binding were the
+           thing that activated it, the new item's anchors would read the host width
+           that binding is still sizing, and QML reports that as a binding loop.
+           Activating here is a plain handler write, so nothing re-enters. */
+        if (pill.waybar && pill.surface.length > 0) {
+            /* A module declares its anchor before opening (requestWaybarSurface).
+               An open that did not — an IPC keybind, a settings sub-page — must not
+               inherit the last module's anchor, or it slides off to that side. */
+            if (!pill.waybarAnchorPending) {
+                pill.waybarPopupAnchor = null;
+                pill.waybarPopupAlign = "center";
+            }
+            pill.surfaceItem(pill.surface);
+            /* The surface takes over from the drawer it was opened from. Drop the
+               drawer holds now, or closing the surface re-expands the drawer. */
+            pill.hoverLatch = false;
+            pill.expandLatch = false;
+        }
+        pill.waybarAnchorPending = false;
+        /* Latch the presented name so a closing waybar card keeps its geometry while it fades. */
+        if (pill.surface.length > 0)
+            pill.waybarPopupName = pill.surface;
     }
 
     Component.onCompleted: Surfaces.register(pill)
@@ -118,6 +142,7 @@ Item {
 
     readonly property bool held: pinned || forcePinned
     readonly property bool mixerOpen: surface === "mixer"
+    readonly property bool soundOpen: surface === "sound"
     readonly property bool calendarOpen: surface === "calendar"
     readonly property bool launcherOpen: surface === "launcher"
     readonly property bool clipboardOpen: surface === "clipboard"
@@ -150,7 +175,16 @@ Item {
     readonly property bool updateOpen: surface === "update"
     readonly property bool profileOpen: surface === "profile"
     readonly property bool surfacestylesOpen: surface === "surfacestyles"
-    readonly property bool settingsLike: appearanceOpen || appcatOpen || displayOpen || modulesOpen || themeOpen || accentOpen || glassOpen || fontColorOpen || interfaceOpen || rightClickOpen || fontpickerOpen || lockSettingsOpen || updateOpen || profileOpen || surfacestylesOpen
+    /** The settings page and every sub-page it can navigate to, by name. */
+    readonly property var settingsSurfaces: [
+        "appearance", "appcat", "surfacestyles", "display", "modules", "theme",
+        "accent", "glass", "fontcolor", "interface", "rightclick", "fontpicker",
+        "locksettings", "update", "profile"
+    ]
+    readonly property bool settingsLike: settingsSurfaces.indexOf(surface) >= 0
+    function isSettingsSurface(name) {
+        return !!name && settingsSurfaces.indexOf(name) >= 0;
+    }
     readonly property bool hasMedia: Players.list.length > 0
 
     readonly property var netDevices: (typeof Networking !== "undefined" && Networking && Networking.devices) ? Networking.devices.values : []
@@ -163,6 +197,13 @@ Item {
     readonly property bool btOn: btAdapter ? btAdapter.enabled === true : false
     readonly property bool surfaceOpen: surface.length > 0
     property bool hoverLatch: false
+
+    /** Clear every hold the waybar drawer can have: chevron, empty-bar tap, pin. */
+    function closeWaybarDrawer() {
+        hoverLatch = false;
+        expandLatch = false;
+        pinned = false;
+    }
 
     /**
      * False for the first seconds after the shell maps. Hyprland hands pointer
@@ -201,6 +242,155 @@ Item {
     readonly property bool stripBar: Flags.mainDisplay === "strip"
 
     /**
+     * The "waybar" main display: an edge-to-edge top bar instead of a centred
+     * capsule. Rest holds the classic waybar modules (workspaces and load on
+     * the left, clock centred, audio/radios/battery/inbox on the right); the
+     * chevron at the far right drops a detached right-edge drawer with the
+     * rest of the surfaces, so the bar itself never grows. Auto-hide keeps
+     * working: the top edge reveals the bar, a click latches it open.
+     */
+    readonly property bool waybar: Flags.mainDisplay === "waybar"
+
+    /**
+     * Waybar chrome variant (see `Flags.styleWaybar`). Only read while `waybar`
+     * is on; the settings surface hides the picker otherwise.
+     *
+     *  flat     edge-to-edge slab, plain modules
+     *  rail     slab, plain modules, a centred clock tag and a hairline rail
+     *  islands  no slab; three floating rounded groups
+     *  capsule  one content-hugging island centred on the screen
+     *  minimal  no chrome at all, modules over the wallpaper
+     */
+    readonly property string waybarStyle: Flags.styleWaybar || "flat"
+    readonly property bool waybarRail: waybarStyle === "rail"
+    readonly property bool waybarIslands: waybarStyle === "islands"
+    readonly property bool waybarCapsule: waybarStyle === "capsule"
+    readonly property bool waybarBare: waybarStyle === "minimal"
+
+    /**
+     * Capsule geometry, hoisted to the root so a surface card opened while the
+     * capsule is up can hang off the capsule's own end instead of the reserved
+     * bar height — the capsule floats short of the screen edges, so a card at
+     * `restH` reads as detached from it.
+     */
+    readonly property real waybarCapsuleH: 34 * s
+    readonly property real waybarCapsuleTop: (restH - waybarCapsuleH) / 2
+    /** Share of the bar the capsule fills at minimum, so it reads as a floating bar. */
+    readonly property real waybarCapsuleMinShare: 0.62
+
+    /**
+     * The expanded waybar face is a detached right-edge drawer, not a grown
+     * bar: `mode` still reads "hover" while it is open (the latches drive it),
+     * but the bar keeps its resting size and every non-surface expansion shows
+     * the drawer below the bar's right end instead.
+     */
+    readonly property bool waybarDrawer: waybar && mode === "hover"
+
+    /**
+     * Module a waybar surface popup is anchored to, and how its card aligns to
+     * that module. Set by the bar's click handlers through
+     * `requestWaybarSurface`; anything opened without an anchor — an IPC keybind,
+     * a settings sub-page — is centred under the bar rather than inheriting the
+     * previous module's side. Settings surfaces keep their own right-end
+     * placement (see `waybarPopupX`).
+     */
+    property Item waybarPopupAnchor: null
+    property string waybarPopupAlign: "right"
+    /** True only for the open that `requestWaybarSurface` just declared an anchor for. */
+    property bool waybarAnchorPending: false
+    /**
+     * The last surface presented in waybar. Latched, not `surface`, so the card
+     * keeps its geometry while it fades out on close instead of collapsing to the
+     * bar. Set in `onSurfaceChanged`.
+     */
+    property string waybarPopupName: ""
+
+    /** Open a surface from a bar module so its card hangs under that module. */
+    function requestWaybarSurface(name, anchor, align) {
+        waybarPopupAnchor = anchor || null;
+        waybarPopupAlign = align || "right";
+        waybarAnchorPending = true;
+        requestSurface(name);
+    }
+
+    /**
+     * True while a surface's loader is actually built. `waybarPopupName` is
+     * latched so a closing card keeps its geometry while it fades, but once the
+     * loader is reclaimed the size binding must stop measuring it: re-entering
+     * `surfaceItem` to rebuild a reclaimed loader is a write back into the
+     * binding's own dependency chain, which QML reports as a waybarPopupSize
+     * binding loop.
+     */
+    function surfaceLoaderActive(name) {
+        const ld = name && pill.loaders[name] ? pill.loaders[name]() : null;
+        return !!ld && ld.active === true;
+    }
+
+    /**
+     * The surface card's size in waybar mode. Normal modes still morph the pill
+     * to this size; waybar keeps the bar at rest and draws the card in a
+     * detached host under the module instead.
+     */
+    readonly property var waybarPopupSize: (waybar && waybarPopupName && surfaces[waybarPopupName]
+            && surfaceLoaderActive(waybarPopupName))
+        ? surfaces[waybarPopupName].size()
+        : Qt.size(0, 0)
+    readonly property real waybarPopupW: Math.min(waybarPopupSize.width, barWidth - 16 * s)
+    readonly property real waybarPopupH: waybarPopupSize.height
+    readonly property real waybarPopupY: {
+        /* Capsule mode: the capsule floats short of the bar's reserved height, so
+           a card with no module to anchor to (Settings, a drawer tile, an IPC
+           open) hangs off the capsule's own bottom edge instead of `restH`, which
+           would leave it visibly detached from the capsule. */
+        if (waybar && waybarCapsule && !waybarPopupAnchor)
+            return capsulePanel.mapToItem(pill, 0, capsulePanel.height).y + 6 * s;
+        return restH + 8 * s;
+    }
+    readonly property real waybarPopupX: {
+        if (!waybar || !waybarPopupName)
+            return 0;
+        const w = waybarPopupW;
+        let x = pill.width - w - 10 * s;
+        const a = pill.waybarPopupAnchor;
+        if (a) {
+            void a.x;
+            void a.width;
+            const p = a.mapToItem(pill, 0, 0);
+            if (pill.waybarPopupAlign === "center")
+                x = p.x + (a.width - w) / 2;
+            else if (pill.waybarPopupAlign === "left")
+                x = p.x;
+            else
+                x = p.x + a.width - w;
+        } else if (isSettingsSurface(pill.waybarPopupName)) {
+            /* Settings and its sub-pages never centre: they stay hung on the
+               capsule's right end (or the screen's right edge in the other
+               styles), so the whole settings stack shares one edge however it
+               was reached. */
+            x = pill.waybarCapsule
+                ? capsulePanel.mapToItem(pill, capsulePanel.width, 0).x - w
+                : pill.width - w - 10 * s;
+        } else if (pill.waybarCapsule && pill.waybarPopupAlign !== "center") {
+            /* Capsule mode, no module to hang from: align the card's right edge to
+               the capsule's own right end, read from the laid-out panel so it
+               tracks the capsule's width instead of a hardcoded offset. */
+            x = capsulePanel.mapToItem(pill, capsulePanel.width, 0).x - w;
+        } else if (pill.waybarPopupAlign === "center") {
+            /* No module to hang from: centre the card like a modal. Drawer tiles
+               and the right-click walk (media, timer) open this way. */
+            x = (pill.width - w) / 2;
+        }
+        return Math.max(8 * s, Math.min(x, pill.width - w - 8 * s));
+    }
+
+    /** The bar's slab fill, shared by the slab, the islands and the chips' host. */
+    readonly property color waybarPanel: Qt.alpha(Theme.tileBg,
+        Flags.glass ? Math.min(0.95, 0.8 * Flags.pillOpacity) : Flags.pillOpacity)
+
+    /** Chip / island tint, an overlay that reads on light and dark walls. */
+    readonly property color waybarChipBg: Qt.alpha(Theme.cream, 0.08)
+
+    /**
      * True when this pill sits on the monitor Hyprland currently has focused.
      * Only used to drop the cursor latch on focus loss: `hidden` itself is
      * central and does not key off monitor focus, so transient (OSD/toast)
@@ -214,7 +404,7 @@ Item {
      * temporarily, so focus loss (or cursor exit, via graceTimer) is what
      * releases the latch. Outside auto-hide the pill's pin still holds.
      */
-    onMonFocusedChanged: if (!monFocused && Flags.autoHide) {
+    onMonFocusedChanged: if (!monFocused && (Flags.autoHide || waybarDrawer)) {
         revealSession = false;
         hoverLatch = false;
         expandLatch = false;
@@ -226,8 +416,9 @@ Item {
      * quick-record overlay. These pop the pill open without the cursor ever
      * getting involved, so the pill must let them finish and then retract on
      * its own — transients hold the pill up, but they leave no latch behind.
+     * Waybar toasts are exempt: the bar stays at rest and the card stands alone.
      */
-    readonly property bool transientLive: toastActive || quickChoosing || quickCounting
+    readonly property bool transientLive: (toastActive && !waybar) || quickChoosing || quickCounting
 
     /**
      * True when the pill should retract off the top edge: auto-hide is on and
@@ -266,6 +457,13 @@ Item {
         return "";
     }
     readonly property bool toastActive: Notifs.popups.length > 0
+    /**
+     * Whether the toast card is mounted. Waybar floats it as a detached overlay
+     * that never claims the bar's mode — so the bar stays at rest (and the
+     * chevron can still open the drawer) while it shows. Other modes route
+     * through the "toast" morph mode unchanged.
+     */
+    readonly property bool toastShown: waybar ? toastActive : mode === "toast"
     readonly property bool osdActive: osd.flashing
 
     /**
@@ -364,6 +562,7 @@ Item {
     readonly property real hoverH: 58 * s
     /** Chaldea mixer layouts carry a flat 16*s inset, so their card gets 8*s more height at the foot. */
     readonly property real mixerH: (["comb", "slats", "stipple", "weave"].indexOf(Flags.styleMixer) >= 0 ? 222 : 214) * s
+    readonly property real soundW: 460 * s
     readonly property real launcherW: 360 * s
     readonly property real launcherH: 332 * s
     readonly property real clipboardW: 360 * s
@@ -390,6 +589,22 @@ Item {
     readonly property real profileW: 620 * s * settingsScale
     readonly property real fontpickerW: 360 * s * settingsScale
     readonly property real toastW: 342 * s
+    /**
+     * Detached waybar toast card geometry; the overlay input mask reuses it.
+     * Centred like a banner, not hung off a module. With auto-hide the whole
+     * pill slides off the top, so add its hidden offset back to keep the card
+     * on screen while the bar itself stays at rest.
+     */
+    readonly property real hiddenOffset: height + (barWindow ? barWindow.topGap : 0)
+    readonly property real toastX: waybar ? Math.max(8 * s, (width - toastW) / 2) : 0
+    /** Card position in overlay space, for the input mask (the pill itself slides). */
+    readonly property real toastScreenY: waybar ? (hidden ? 12 * s : restH + 8 * s) : 0
+    /** Card position in pill space, for the host (the pill's own slide is added back). */
+    readonly property real toastY: waybar ? toastScreenY + (hidden ? hiddenOffset : 0) : 0
+    readonly property real toastCardW: waybar ? toastW : width
+    readonly property real toastCardH: waybar
+        ? (toastLoader.item ? toastLoader.item.implicitHeight + 24 * s : restH)
+        : height
     readonly property real quickChooseW: 344 * s
     readonly property real quickChooseH: 76 * s
     readonly property real quickCountW: 150 * s
@@ -446,6 +661,7 @@ Item {
         media:     { size: () => { surfaceItem("media"); return Qt.size(mediaW, mediaH); }, ame: () => surfaceItem("media") },
         timer:     { size: () => { const it = surfaceItem("timer"); return Qt.size((it.implicitWidth > 0 ? it.implicitWidth : 282 * s) + 36 * s, it.implicitHeight + 32 * s); }, ame: () => surfaceItem("timer") },
         mixer:     { size: () => Qt.size(93 * Math.max(4, surfaceItem("mixer").faderCount) * s, mixerH), ame: () => surfaceItem("mixer") },
+        sound:     { size: () => Qt.size(soundW, surfaceItem("sound").implicitHeight + 28 * s), ame: () => surfaceItem("sound") },
         link:      { size: () => { const it = surfaceItem("link"); return Qt.size(it.desiredW, it.implicitHeight + 26 * s); }, ame: () => surfaceItem("link") },
         wifi:      { size: () => Qt.size(wifiW, surfaceItem("wifi").implicitHeight + 26 * s), ame: () => surfaceItem("wifi") },
         bt:        { size: () => Qt.size(btW, surfaceItem("bt").implicitHeight + 26 * s), ame: () => surfaceItem("bt") },
@@ -489,6 +705,7 @@ Item {
         media:      () => ldMedia,
         timer:      () => ldTimer,
         mixer:      () => ldMixer,
+        sound:      () => ldSound,
         link:       () => ldLink,
         wifi:       () => ldWifi,
         bt:         () => ldBt,
@@ -632,9 +849,9 @@ Item {
         : (Flags.gameMode ? "game"
         : (quickChoosing ? "quickChoose"
         : (quickCounting ? "quickCount"
-        : (toastActive && Notifs.toastCritical && !held ? "toast"
-        : (toastActive && !held ? "toast"
-        : (compressShowing && !expanded ? "compress"
+        : (toastActive && Notifs.toastCritical && !held && !waybar ? "toast"
+        : (toastActive && !held && !waybar ? "toast"
+        : (compressShowing && !expanded && !waybar ? "compress"
         : (expanded ? "hover" : "rest")))))))))
 
     /**
@@ -988,7 +1205,10 @@ Item {
      */
     readonly property var modeSize: ({
         toast: () => Qt.size(toastW, toastLoader.item ? toastLoader.item.implicitHeight + 24 * s : restH),
-        hover: () => Qt.size(hoverW, hoverH),
+        /** The waybar drawer hangs outside the pill, so the bar itself never grows. */
+        hover: () => pill.waybar
+            ? Qt.size(pill.barWidth, restH)
+            : Qt.size(hoverW, hoverH),
         quickChoose: () => Qt.size(quickChooseW, quickChooseH),
         quickCount:  () => Qt.size(quickCountW, quickCountH),
         dragOver:    () => Qt.size(dragOverW, dragOverH),
@@ -999,11 +1219,17 @@ Item {
     /**
      * The pill's resting size for the current display mode.
      */
-    readonly property size restSize: stripBar
-        ? Qt.size(Math.max(restW, stripFaceW), restH)
-        : Qt.size(Math.max(restW, restRow.implicitWidth + 36 * s), restH)
+    readonly property real barWidth: Math.max(restW, barWindow ? barWindow.width : 0)
+    readonly property size restSize: waybar
+        ? Qt.size(barWidth, restH)
+        : (stripBar
+            ? Qt.size(Math.max(restW, stripFaceW), restH)
+            : Qt.size(Math.max(restW, restRow.implicitWidth + 36 * s), restH))
 
     readonly property size targetSize: {
+        /* Waybar never morphs for a surface or a toast: the bar stays at rest and they hang below it. */
+        if (pill.waybar && (pill.surfaceOpen && surfaces[mode] || pill.mode === "toast"))
+            return restSize;
         const sf = surfaces[mode];
         if (sf)
             return sf.size();
@@ -1084,7 +1310,7 @@ Item {
 
     LiquidGlass {
         id: bud
-        readonly property bool shown: pill.mode === "hover" && pill.hasMedia
+        readonly property bool shown: pill.mode === "hover" && pill.hasMedia && !pill.waybar
         property real budR: (budArea.containsMouse ? 15 : 12) * pill.s
         width: budR * 2
         height: budR * 2
@@ -1140,6 +1366,25 @@ Item {
     }
 
     /**
+     * The waybar face's slab: a flat bar fill, not the glass pill. It honours
+     * the same Transparency-mode switch the glass does — opaque while
+     * transparency is off, translucent (scaled by the pill-opacity setting)
+     * while it is on — so a waybar bar never stays see-through against the
+     * setting, and never turns glassy when the user asked for a flat bar.
+     *
+     * Only the flat/pills styles use it: "capsule" and "islands" draw their own
+     * detached panels in `waybarFace`, and "minimal" has no chrome at all.
+     */
+    Rectangle {
+        id: waybarBg
+        visible: pill.waybar && pill.mode !== "game"
+            && !pill.waybarBare && !pill.waybarIslands && !pill.waybarCapsule
+            && !pill.waybarRail
+        anchors.fill: parent
+        color: pill.waybarPanel
+    }
+
+    /**
      * The flagship slab: translucent regular glass — a palette-tinted slab
      * over the transparent window, the exact legacy flat gradient (scaled by
      * the user's own translucency) when glass is off. Hover lifts sheen, an
@@ -1150,6 +1395,15 @@ Item {
         anchors.fill: parent
 
         /**
+         * The waybar display paints its own flat slab (waybarFace) and detached
+         * surface cards, so the glass pill is always faded out there.
+         */
+        readonly property bool waybarFlat: pill.waybar
+        opacity: waybarFlat ? 0 : 1
+        visible: opacity > 0.01
+        Behavior on opacity { NumberAnimation { duration: Motion.pillFast } }
+
+        /**
          * Corner flatness rides the morph curve so docking into the game bar
          * squares the corners as one continuous shape change instead of a snap.
          * The strip docks flush to the screen edge, so its top corners square
@@ -1157,7 +1411,7 @@ Item {
          */
         property real gameFlat: pill.mode === "game" ? 1 : 0
         Behavior on gameFlat { NumberAnimation { duration: Motion.pillMorph; easing.type: Motion.pillEase; easing.bezierCurve: Motion.morphCurve } }
-        property real topFlat: (pill.mode === "game" || pill.stripBar) ? 1 : 0
+        property real topFlat: (pill.mode === "game" || pill.stripBar || pill.waybar) ? 1 : 0
         Behavior on topFlat { NumberAnimation { duration: Motion.pillMorph; easing.type: Motion.pillEase; easing.bezierCurve: Motion.morphCurve } }
 
         radius: pill.morphRadius
@@ -1181,7 +1435,7 @@ Item {
          * off-screen (nobody sees the shadow there) — the layer's FBO and the
          * per-frame update only exist while the pill is actually visible.
          */
-        layer.enabled: !pill.morphing && !pill.hidden
+        layer.enabled: !pill.morphing && !pill.hidden && !body.waybarFlat
         layer.effect: MultiEffect {
             shadowEnabled: true
             shadowColor: Qt.rgba(0, 0, 0, Theme.shadowOpacity)
@@ -1266,6 +1520,8 @@ Item {
     Ame {
         id: ame
         anchors.fill: parent
+        /** The flat waybar has no room for the flame; its surfaces carry their own cues. */
+        visible: !pill.waybar
         s: pill.s
         heat: (pill.powerOpen && ldPower.item) ? ldPower.item.holdProgress : 0
         wake: pill.wakePoint
@@ -1291,7 +1547,7 @@ Item {
     onHoveredChanged: {
         if (hovered && pill.mode !== "game") {
             if (!Flags.autoHide && Flags.expandTo === "media" && pill.hasMedia
-                && !pill.surfaceOpen && !pill.dragActive
+                && !pill.surfaceOpen && !pill.dragActive && !pill.waybar
                 && !quickChoosing && !quickCounting
                 && bootSettled && !toastActive) {
                 /* expandTo "media" with auto-hide off: a hover grows the pill
@@ -1304,7 +1560,7 @@ Item {
                 && !quickChoosing && !quickCounting) {
                 revealSession = true;
                 revealTimer.stop();
-            } else if (bootSettled && !revealSession && !toastActive) {
+            } else if (bootSettled && !revealSession && !toastActive && !pill.waybar) {
                 /* A toast owns the pill; hovering it must not latch an expansion
                  * underneath, or the pill stays open once the toast is dismissed. */
                 hoverLatch = true;
@@ -1352,12 +1608,19 @@ Item {
     }
 
     TapHandler {
-        enabled: !pill.surfaceOpen && pill.mode !== "game"
+        /** With auto-hide off the waybar's chevron is the expand control, so an empty-bar tap must not pin the drawer. */
+        enabled: !pill.surfaceOpen && pill.mode !== "game" && (!pill.waybar || Flags.autoHide)
         gesturePolicy: TapHandler.WithinBounds
         onTapped: {
             if (pill.expandLatch) {
                 pill.expandLatch = false;
                 pill.hoverLatch = false;
+                return;
+            }
+            if (pill.waybar) {
+                /* The bar's own tap opens the right-edge drawer, not a media morph. */
+                pill.hoverLatch = true;
+                pill.expandLatch = true;
                 return;
             }
             if (Flags.expandTo === "media" && pill.hasMedia) {
@@ -1403,6 +1666,8 @@ Item {
             const next = pill.cycleNext();
             if (next.length === 0)
                 pill.requestClose();
+            else if (pill.waybar)
+                pill.requestWaybarSurface(next, null, "center");
             else
                 pill.requestSurface(next);
         }
@@ -1957,7 +2222,7 @@ Item {
     Item {
         id: rest
         anchors.fill: parent
-        opacity: (pill.expanded || pill.dragActive || pill.mode === "game" || pill.mode === "toast" || pill.mode === "quickChoose" || pill.mode === "quickCount" || pill.mode === "compress") ? 0 : 1
+        opacity: ((pill.expanded && !pill.waybar) || pill.dragActive || pill.mode === "game" || (pill.mode === "toast" && !pill.waybar) || pill.mode === "quickChoose" || pill.mode === "quickCount" || pill.mode === "compress") ? 0 : 1
         visible: opacity > 0.01
         Behavior on opacity { NumberAnimation { duration: pill.mode === "rest" ? Motion.pillFast : Math.round(260 * Motion.mult) } }
 
@@ -2143,6 +2408,630 @@ Item {
             }
         }
 
+        /**
+         * Waybar face: the resting row of the "waybar" display. It is a flat,
+         * edge-to-edge bar — a near-opaque slab with plain text modules and no
+         * rounded pill chrome — mirroring the layout of the user's own waybar
+         * config: workspace numbers, cpu/memory/temperature on the left, the
+         * clock centred, and volume, battery, idle-inhibitor, network,
+         * bluetooth and notifications on the right.
+         *
+         * The module row is the whole bar. Expanding (the chevron, or a tap on
+         * empty bar with auto-hide on) leaves this row in place and opens the
+         * detached right-edge drawer (`waybarDrawer`), which carries the extra
+         * surfaces without growing or replacing the bar.
+         */
+        Item {
+            id: waybarFace
+            visible: pill.specialView === "" && pill.waybar
+            anchors.fill: parent
+
+            /** The bar stays interactive while any waybar popup is open, like a real waybar. */
+            readonly property bool live: pill.waybar ? pill.mode !== "game"
+                : (pill.mode === "rest" || pill.mode === "hover")
+            readonly property bool open: pill.mode === "hover"
+            readonly property var sink: Pipewire.defaultAudioSink
+            readonly property bool muted: sink && sink.audio ? sink.audio.muted : false
+            readonly property int vol: sink && sink.audio
+                ? Math.round(Math.max(0, Math.min(1, sink.audio.volume)) * 100) : 0
+
+            /** Compress a workspace id to a waybar-style label: "5", or "WO" for specials. */
+            function wsLabel(name) {
+                const t = String(name);
+                return t.indexOf("special:") === 0 ? t.slice(8, 10).toUpperCase() : t;
+            }
+
+            /**
+             * Kanji numeral for a workspace id, used by the "rail" chrome. The
+             * formal set (壱弐参…) is deliberate: 一二三 read as bare dashes at
+             * bar size, while these keep their shape. Handles 1..99; special
+             * workspaces collapse to 特 (special).
+             */
+            function wsKanji(name) {
+                const t = String(name);
+                if (t.indexOf("special:") === 0)
+                    return "特";
+                const n = parseInt(t, 10);
+                if (!isFinite(n) || n <= 0 || n > 99)
+                    return t;
+                const d = ["", "壱", "弐", "参", "肆", "伍", "陸", "柒", "捌", "玖"];
+                if (n < 10)
+                    return d[n];
+                const tens = Math.floor(n / 10);
+                const ones = n % 10;
+                return (tens === 1 ? "拾" : d[tens] + "拾") + (ones ? d[ones] : "");
+            }
+
+            /** Fixed-height top band: the modules sit in a single row, like the bar. */
+            Item {
+                id: barBand
+                anchors.top: parent.top
+                width: parent.width
+                height: pill.restH
+
+                /**
+                 * "islands" chrome: the three groups float as separate rounded
+                 * slabs. Drawn before the rows below so they paint behind them.
+                 */
+                Rectangle {
+                    visible: pill.waybarIslands
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.left: barLeft.left
+                    anchors.leftMargin: -8 * pill.s
+                    width: barLeft.width + 16 * pill.s
+                    height: 28 * pill.s
+                    radius: 9 * pill.s
+                    color: pill.waybarPanel
+                    border.width: 1
+                    border.color: Theme.hairSoft
+                }
+
+                Rectangle {
+                    visible: pill.waybarIslands
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: clockItem.width + 24 * pill.s
+                    height: 28 * pill.s
+                    radius: 9 * pill.s
+                    color: pill.waybarPanel
+                    border.width: 1
+                    border.color: Theme.hairSoft
+                }
+
+                Rectangle {
+                    visible: pill.waybarIslands
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.right: barRight.right
+                    anchors.rightMargin: -8 * pill.s
+                    width: barRight.width + 16 * pill.s
+                    height: 28 * pill.s
+                    radius: 9 * pill.s
+                    color: pill.waybarPanel
+                    border.width: 1
+                    border.color: Theme.hairSoft
+                }
+
+                /**
+                 * "rail" chrome: two separate notches (§ SeamlessBar), each
+                 * flush to the top edge and its own screen edge, their inner
+                 * ends swooshing up into the top. No connector between them —
+                 * the clock floats in the open centre as a pill island.
+                 */
+                SeamlessBar {
+                    visible: pill.waybarRail
+                    anchors.fill: parent
+                    leftWidth: barLeft.width + 30 * pill.s
+                    rightWidth: barRight.width + 30 * pill.s
+                    radius: 14 * pill.s
+                    swoosh: 28 * pill.s
+                    color: pill.waybarPanel
+                }
+
+                /** The clock island: a floating pill in the centre gap. */
+                Rectangle {
+                    id: clockPlate
+                    visible: pill.waybarRail
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    anchors.top: parent.top
+                    anchors.topMargin: 8 * pill.s
+                    width: clockItem.width + 34 * pill.s
+                    height: pill.restH - 8 * pill.s
+                    radius: height / 2
+                    color: pill.waybarPanel
+                }
+
+                /**
+                 * "capsule" chrome: a centred, content-hugging floating island
+                 * detached from the screen edge — the short-bar look of the
+                 * HANCORE themes, not a stretched full-width capsule.
+                 */
+                Rectangle {
+                    id: capsulePanel
+                    visible: pill.waybarCapsule
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    anchors.top: parent.top
+                    anchors.topMargin: pill.waybarCapsuleTop
+                    width: Math.min(parent.width - 24 * pill.s,
+                        Math.max(pill.waybarCapsuleMinShare * parent.width,
+                            barLeft.implicitWidth + clockItem.width
+                            + barRight.implicitWidth + 80 * pill.s))
+                    height: pill.waybarCapsuleH
+                    radius: height / 2
+                    color: pill.waybarPanel
+                    border.width: 1
+                    border.color: Theme.hairSoft
+                }
+
+                Row {
+                    id: barLeft
+                    anchors.left: pill.waybarCapsule ? capsulePanel.left : parent.left
+                    anchors.leftMargin: (pill.waybarCapsule ? 22 : (pill.waybarIslands ? 16 : 10)) * pill.s
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: (pill.waybarCapsule ? 16 : 13) * pill.s
+
+                    /** Workspace numbers with the active one brightened, waybar's left module. */
+                    Item {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: wsRow.implicitWidth
+                        height: wsRow.implicitHeight
+
+                        Row {
+                            id: wsRow
+                            anchors.centerIn: parent
+                            spacing: (pill.waybarRail ? 4 : 1) * pill.s
+
+                            Repeater {
+                                model: Wm.workspacesFor(pill.screenName)
+
+                                delegate: Item {
+                                    id: wsBtn
+                                    required property var modelData
+
+                                    readonly property bool isActive: String(modelData.name) === Wm.activeWorkspaceName(pill.screenName)
+                                    readonly property bool occupied: {
+                                        const wins = Wm.windows;
+                                        for (let i = 0; i < wins.length; i++) {
+                                            const w = wins[i];
+                                            if (w && w.workspace && String(w.workspace.name) === String(modelData.name))
+                                                return true;
+                                        }
+                                        return false;
+                                    }
+
+                                    width: pill.waybarRail
+                                        ? 25 * pill.s
+                                        : Math.max(19 * pill.s, wsNum.implicitWidth + 12 * pill.s)
+                                    height: 22 * pill.s
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        radius: 5 * pill.s
+                                        color: (wsBtn.isActive && pill.waybarRail) ? Theme.cream
+                                            : (wsArea.containsMouse ? Qt.alpha(Theme.cream, 0.1) : "transparent")
+                                    }
+                                    Text {
+                                        id: wsNum
+                                        anchors.centerIn: parent
+                                        text: pill.waybarRail
+                                            ? waybarFace.wsKanji(modelData.name)
+                                            : waybarFace.wsLabel(modelData.name)
+                                        color: (wsBtn.isActive && pill.waybarRail) ? Theme.tileBg
+                                            : (wsBtn.isActive ? Theme.accent
+                                                : Qt.alpha(Theme.accent, wsBtn.occupied ? 0.65 : 0.4))
+                                        font.family: pill.waybarRail ? Theme.font : Theme.fontMono
+                                        font.pixelSize: (pill.waybarRail ? 13 : 12.5) * pill.s
+                                        font.weight: wsBtn.isActive ? Font.Bold : Font.Medium
+                                    }
+                                    MouseArea {
+                                        id: wsArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        enabled: waybarFace.live
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: Wm.activateWorkspace(modelData)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    /** Load cluster: cpu / memory / temperature, the waybar's left modules. */
+                    Item {
+                        id: loadModule
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: loadRow.implicitWidth
+                        height: loadRow.implicitHeight
+
+                        Row {
+                            id: loadRow
+                            spacing: 11 * pill.s
+
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "CPU " + Sysmon.cpu + "%"
+                                color: loadArea.containsMouse ? Theme.cream : Theme.iconDim
+                                font.family: Theme.fontMono
+                                font.pixelSize: 12 * pill.s
+                                font.weight: Font.Medium
+                                font.features: { "tnum": 1 }
+                            }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "RAM " + Sysmon.memUsedGb.toFixed(1) + "G"
+                                color: loadArea.containsMouse ? Theme.cream : Theme.iconDim
+                                font.family: Theme.fontMono
+                                font.pixelSize: 12 * pill.s
+                                font.weight: Font.Medium
+                                font.features: { "tnum": 1 }
+                            }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                visible: Sysmon.cpuTemp >= 0
+                                text: Sysmon.cpuTemp + "°C"
+                                color: loadArea.containsMouse ? Theme.cream
+                                    : (Sysmon.cpuTemp >= 85 ? Theme.vermLit : Theme.iconDim)
+                                font.family: Theme.fontMono
+                                font.pixelSize: 12 * pill.s
+                                font.weight: Font.Medium
+                                font.features: { "tnum": 1 }
+                            }
+                        }
+
+                        MouseArea {
+                            id: loadArea
+                            anchors.fill: parent
+                            anchors.margins: -5 * pill.s
+                            hoverEnabled: true
+                            enabled: waybarFace.live
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: pill.requestWaybarSurface("sysmon", loadModule, "left")
+                        }
+                    }
+                }
+
+                /** Centre module: the clock. */
+                Item {
+                    id: clockItem
+                    anchors.horizontalCenter: pill.waybarCapsule
+                        ? capsulePanel.horizontalCenter : parent.horizontalCenter
+                    anchors.verticalCenter: pill.waybarRail
+                        ? clockPlate.verticalCenter : parent.verticalCenter
+                    width: barClock.implicitWidth
+                    height: barClock.implicitHeight
+
+                    Text {
+                        id: barClock
+                        anchors.centerIn: parent
+                        text: clock.hhmm
+                        color: Theme.cream
+                        font.family: Theme.fontMono
+                        font.pixelSize: 13.5 * pill.s
+                        font.weight: Font.Medium
+                        font.features: { "tnum": 1 }
+                    }
+
+                    MouseArea {
+                        anchors.centerIn: parent
+                        width: barClock.implicitWidth + 16 * pill.s
+                        height: 22 * pill.s
+                        hoverEnabled: true
+                        enabled: waybarFace.live
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: pill.requestWaybarSurface("calendar", clockItem, "center")
+                    }
+                }
+
+                Row {
+                    id: barRight
+                    anchors.right: pill.waybarCapsule ? capsulePanel.right : parent.right
+                    anchors.rightMargin: (pill.waybarCapsule ? 22 : (pill.waybarIslands ? 16 : 10)) * pill.s
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: (pill.waybarCapsule ? 16 : 13) * pill.s
+
+                    /** Volume: click opens the sound surface, right-click mutes, wheel steps. */
+                    Item {
+                        id: audioModule
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: barAudioRow.implicitWidth
+                        height: 16 * pill.s
+
+                        Row {
+                            id: barAudioRow
+                            anchors.centerIn: parent
+                            spacing: 3 * pill.s
+
+                            GlyphIcon {
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 14 * pill.s
+                                height: 14 * pill.s
+                                name: waybarFace.muted ? "speaker-off" : "speaker"
+                                color: (waybarFace.muted || barAudioArea.containsMouse) ? Theme.vermLit : Theme.iconDim
+                                stroke: 1.7
+                            }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: waybarFace.vol + "%"
+                                color: barAudioArea.containsMouse ? Theme.cream : (waybarFace.muted ? Theme.vermLit : Theme.iconDim)
+                                font.family: Theme.fontMono
+                                font.pixelSize: 12 * pill.s
+                                font.weight: Font.Medium
+                                font.features: { "tnum": 1 }
+                            }
+                        }
+
+                        MouseArea {
+                            id: barAudioArea
+                            anchors.fill: parent
+                            anchors.margins: -5 * pill.s
+                            hoverEnabled: true
+                            enabled: waybarFace.live
+                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: (e) => {
+                                if (e.button === Qt.RightButton) {
+                                    if (waybarFace.sink && waybarFace.sink.audio)
+                                        waybarFace.sink.audio.muted = !waybarFace.sink.audio.muted;
+                                    return;
+                                }
+                                pill.requestWaybarSurface("sound", audioModule, "right");
+                            }
+                            onWheel: (e) => {
+                                if (waybarFace.sink && waybarFace.sink.audio) {
+                                    const step = e.angleDelta.y > 0 ? 0.05 : -0.05;
+                                    waybarFace.sink.audio.volume = Math.max(0, Math.min(1, waybarFace.sink.audio.volume + step));
+                                }
+                            }
+                        }
+                    }
+
+                    /** Battery. */
+                    Item {
+                        id: battModule
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: Battery.present
+                        width: barBattRow.implicitWidth
+                        height: 16 * pill.s
+
+                        Row {
+                            id: barBattRow
+                            anchors.centerIn: parent
+                            spacing: 3 * pill.s
+
+                            BatteryGlyph {
+                                anchors.verticalCenter: parent.verticalCenter
+                                s: pill.s
+                                frac: Battery.frac
+                                charging: Battery.charging
+                                low: Battery.low
+                                color: Battery.low ? Theme.vermLit
+                                    : (Battery.charging ? Theme.flameGlow : Theme.iconDim)
+                            }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: Battery.pct + "%"
+                                color: Battery.low ? Theme.vermLit
+                                    : (Battery.charging ? Theme.flameGlow : (battArea.containsMouse ? Theme.cream : Theme.iconDim))
+                                font.family: Theme.fontMono
+                                font.pixelSize: 12 * pill.s
+                                font.weight: Battery.charging ? Font.DemiBold : Font.Medium
+                                font.features: { "tnum": 1 }
+                            }
+                        }
+
+                        MouseArea {
+                            id: battArea
+                            anchors.fill: parent
+                            anchors.margins: -5 * pill.s
+                            hoverEnabled: true
+                            enabled: waybarFace.live
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: pill.requestWaybarSurface("battery", battModule, "right")
+                        }
+                    }
+
+                    /** Idle inhibitor: lit while keep-awake holds, click toggles. */
+                    Item {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 15 * pill.s
+                        height: 15 * pill.s
+
+                        GlyphIcon {
+                            anchors.fill: parent
+                            name: "eye-off"
+                            color: Flags.keepAwake ? Theme.vermLit
+                                : (awakeArea.containsMouse ? Theme.cream : Qt.alpha(Theme.iconDim, 0.75))
+                            stroke: 1.7
+                        }
+
+                        MouseArea {
+                            id: awakeArea
+                            anchors.fill: parent
+                            anchors.margins: -5 * pill.s
+                            hoverEnabled: true
+                            enabled: waybarFace.live
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: Flags.keepAwake = !Flags.keepAwake
+                        }
+                    }
+
+                    /** Network. */
+                    Item {
+                        id: wifiModule
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: pill.wifiDev !== null
+                        width: 15 * pill.s
+                        height: 15 * pill.s
+
+                        WifiGlyph {
+                            anchors.centerIn: parent
+                            s: pill.s
+                            level: pill.wifiLevel
+                            on: pill.wifiOn
+                            stroke: 1.7
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            anchors.margins: -5 * pill.s
+                            hoverEnabled: true
+                            enabled: waybarFace.live
+                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: (e) => {
+                                if (e.button === Qt.RightButton) {
+                                    if (typeof Networking !== "undefined" && Networking)
+                                        Networking.wifiEnabled = !Networking.wifiEnabled;
+                                    return;
+                                }
+                                pill.requestWaybarSurface("wifi", wifiModule, "right");
+                            }
+                        }
+                    }
+
+                    /** Bluetooth. */
+                    Item {
+                        id: btModule
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: pill.btAdapter !== null
+                        width: 15 * pill.s
+                        height: 15 * pill.s
+
+                        GlyphIcon {
+                            anchors.fill: parent
+                            name: "bluetooth"
+                            color: barBtArea.containsMouse ? Theme.cream
+                                : (pill.btOn ? Theme.iconDim : Qt.alpha(Theme.iconDim, 0.4))
+                            stroke: 1.7
+                        }
+
+                        MouseArea {
+                            id: barBtArea
+                            anchors.fill: parent
+                            anchors.margins: -5 * pill.s
+                            hoverEnabled: true
+                            enabled: waybarFace.live
+                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: (e) => {
+                                if (e.button === Qt.RightButton) {
+                                    if (pill.btAdapter)
+                                        pill.btAdapter.enabled = !pill.btAdapter.enabled;
+                                    return;
+                                }
+                                pill.requestWaybarSurface("bt", btModule, "right");
+                            }
+                        }
+                    }
+
+                    /** Notifications, with the unread pip. */
+                    Item {
+                        id: inboxModule
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 16 * pill.s
+                        height: 16 * pill.s
+
+                        GlyphIcon {
+                            anchors.fill: parent
+                            name: "inbox"
+                            color: Flags.dnd ? Theme.vermLit
+                                : (barInboxArea.containsMouse ? Theme.cream : Theme.iconDim)
+                            stroke: 1.7
+                        }
+                        Rectangle {
+                            visible: Notifs.unread > 0
+                            anchors.top: parent.top
+                            anchors.right: parent.right
+                            anchors.topMargin: -2 * pill.s
+                            anchors.rightMargin: -2 * pill.s
+                            width: 5 * pill.s
+                            height: 5 * pill.s
+                            radius: width / 2
+                            color: Theme.flameGlow
+                        }
+
+                        MouseArea {
+                            id: barInboxArea
+                            anchors.fill: parent
+                            anchors.margins: -5 * pill.s
+                            hoverEnabled: true
+                            enabled: waybarFace.live
+                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: (e) => {
+                                if (e.button === Qt.RightButton) {
+                                    Flags.dnd = !Flags.dnd;
+                                    return;
+                                }
+                                pill.requestWaybarSurface("link", inboxModule, "right");
+                            }
+                        }
+                    }
+
+                    /** Media player: opens the player when something is playing. */
+                    Item {
+                        id: mediaModule
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: pill.hasMedia
+                        width: 16 * pill.s
+                        height: 16 * pill.s
+
+                        GlyphIcon {
+                            anchors.fill: parent
+                            name: "play"
+                            color: barMediaArea.containsMouse ? Theme.cream : Theme.iconDim
+                            stroke: 1.7
+                        }
+
+                        MouseArea {
+                            id: barMediaArea
+                            anchors.fill: parent
+                            anchors.margins: -5 * pill.s
+                            hoverEnabled: true
+                            enabled: waybarFace.live
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: pill.requestWaybarSurface("media", mediaModule, "right")
+                        }
+                    }
+
+                    /** Expand toggle: opens/closes the drawer below the bar. */
+                    Item {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 16 * pill.s
+                        height: 16 * pill.s
+
+                        GlyphIcon {
+                            anchors.fill: parent
+                            name: waybarFace.open ? "chevron-up" : "chevron-down"
+                            color: chevronArea.containsMouse ? Theme.cream : Theme.iconDim
+                            stroke: 1.7
+                        }
+
+                        MouseArea {
+                            id: chevronArea
+                            anchors.fill: parent
+                            anchors.margins: -5 * pill.s
+                            hoverEnabled: true
+                            enabled: waybarFace.live
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                if (pill.surfaceOpen) {
+                                    /* A card opened from the drawer replaces it, so
+                                       the chevron must dismiss that card too. */
+                                    pill.closeWaybarDrawer();
+                                    pill.requestClose();
+                                } else if (waybarFace.open) {
+                                    pill.closeWaybarDrawer();
+                                } else {
+                                    pill.hoverLatch = true;
+                                    pill.expandLatch = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         TextMetrics {
             id: stripTitleMetrics
             text: Players.title
@@ -2153,7 +3042,7 @@ Item {
 
         Row {
             id: restRow
-            visible: !pill.stripBar
+            visible: !pill.stripBar && !pill.waybar
             anchors.centerIn: parent
             spacing: 9 * pill.s
             Item {
@@ -2447,43 +3336,12 @@ Item {
                         width: 23 * pill.s
                         height: 12 * pill.s
 
-                        Rectangle {
-                            id: statusBattShell
-                            anchors.left: parent.left
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 20 * pill.s
-                            height: 11 * pill.s
-                            radius: 3 * pill.s
-                            color: "transparent"
-                            border.width: 1.3 * pill.s
-                            border.color: Battery.low ? Theme.vermLit : Qt.alpha(Theme.cream, 0.6)
-                        }
-                        Rectangle {
-                            anchors.left: statusBattShell.left
-                            anchors.leftMargin: 1.8 * pill.s
-                            anchors.verticalCenter: statusBattShell.verticalCenter
-                            width: Math.max(0, (statusBattShell.width - 3.6 * pill.s) * Battery.frac)
-                            height: statusBattShell.height - 3.6 * pill.s
-                            radius: 1.4 * pill.s
-                            color: (Battery.charging || Battery.low) ? Theme.vermLit : Theme.cream
-                        }
-                        GlyphIcon {
-                            anchors.centerIn: statusBattShell
-                            visible: Battery.charging
-                            width: 8 * pill.s
-                            height: 8 * pill.s
-                            name: "bolt"
-                            color: Theme.cream
-                            stroke: 1.6
-                        }
-                        Rectangle {
-                            anchors.left: statusBattShell.right
-                            anchors.leftMargin: 1 * pill.s
-                            anchors.verticalCenter: statusBattShell.verticalCenter
-                            width: 2 * pill.s
-                            height: 4.5 * pill.s
-                            radius: width / 2
-                            color: statusBattShell.border.color
+                        BatteryGlyph {
+                            anchors.centerIn: parent
+                            s: pill.s
+                            frac: Battery.frac
+                            charging: Battery.charging
+                            low: Battery.low
                         }
                     }
                 }
@@ -2500,8 +3358,8 @@ Item {
     Item {
         id: hover
         anchors.fill: parent
-        opacity: pill.mode === "hover" ? Math.pow(pill.morphCloseness, 1.2) : 0
-        visible: true
+        opacity: pill.mode === "hover" && !pill.waybar ? Math.pow(pill.morphCloseness, 1.2) : 0
+        visible: !pill.waybar
         Behavior on opacity { NumberAnimation { duration: pill.mode === "hover" ? Motion.pillFast : 40 } }
 
         readonly property bool live: pill.mode === "hover"
@@ -3253,7 +4111,6 @@ Item {
         }
     }
 
-    /**
      * Compression face. The pill body is the loading bar: the resting capsule
      * stretches sideways into a layers glyph, the file name and a live
      * percentage, with a thin determinate track riding the bottom edge. It uses
@@ -3327,10 +4184,6 @@ Item {
                 radius: parent.radius
                 color: Theme.vermLit
                 Behavior on width { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
-            }
-        }
-    }
-
     /**
      * Hold the finished bar at 100% for a moment, then let the pill settle back
      * to its resting face. A failed job skips the hold: there is nothing worth
@@ -3361,25 +4214,90 @@ Item {
      * synchronously on its first open, kept for one private tiered countdown
      * after it stops being open, then dropped — so nothing is retained for surfaces
      * the user never opens, and closed ones don't linger past their own tail. Each
-     * loader fills the pill so the PillSurface inside anchors exactly as it did as a
+     * loader fills the host so the PillSurface inside anchors exactly as it did as a
      * direct child.
+     *
+     * In normal modes the host fills the pill, so the behaviour is unchanged. In
+     * waybar mode the bar stays at rest and the host becomes the detached card
+     * under the module that opened the surface, with its own flat backdrop.
+     *
+     * Waybar has no pill morph to hide a surface handoff, so each loader hides
+     * itself the moment another surface is opening: otherwise the outgoing
+     * surface stays anchored at the incoming card's geometry and cross-fades
+     * over it. The opacity is instant (no Behavior), and a close (surface "")
+     * leaves it, so the whole card can still fade out.
      */
+    Item {
+        id: surfaceHost
+        x: pill.waybar && pill.waybarPopupName ? pill.waybarPopupX : 0
+        y: pill.waybar && pill.waybarPopupName ? pill.waybarPopupY : 0
+        width: pill.waybar && pill.waybarPopupName ? pill.waybarPopupW : pill.width
+        height: pill.waybar && pill.waybarPopupName ? pill.waybarPopupH : pill.height
+
+        /**
+         * Waybar's card has no pill morph to ride, so it earns its own entrance:
+         * a fade and a short drop-in. The geometry is latched (see
+         * `waybarPopupName`) so a closing card fades where it stands. Normal
+         * modes stay at rest here and let the pill body morph do the work.
+         */
+        opacity: pill.waybar ? (pill.surfaceOpen ? 1 : 0) : 1
+        Behavior on opacity { NumberAnimation { duration: Motion.pillStandard; easing.type: Motion.cardEase } }
+        transformOrigin: Item.Top
+        scale: pill.waybar ? (pill.surfaceOpen ? 1 : 0.97) : 1
+        Behavior on scale { NumberAnimation { duration: Motion.pillStandard; easing.type: Motion.cardEase } }
+        /** The drop-in itself: sink from just under the bar. Bounce overshoots, Float eases in-out, Snap lands hard. */
+        transform: Translate {
+            y: pill.waybar ? (pill.surfaceOpen ? 0 : -10 * pill.s) : 0
+            Behavior on y { NumberAnimation { duration: Motion.pillStandard; easing.type: Motion.cardEase } }
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            visible: pill.waybar
+            radius: 16 * pill.s
+            color: pill.waybarPanel
+            border.width: 1
+            border.color: Theme.hairSoft
+        }
+    }
 
     Loader {
         id: ldMixer
+        parent: surfaceHost
         active: false
         anchors.fill: parent
+        /* Hide the outgoing surface on a waybar handoff (see surfaceHost). */
+        opacity: (pill.waybar && pill.surface.length > 0 && item && !item.open) ? 0 : 1
         sourceComponent: Mixer {
             s: pill.s
             open: pill.mixerOpen
             morphCloseness: pill.morphCloseness
+            onRequestSurface: (name) => pill.requestSurface(name)
+        }
+    }
+
+    Loader {
+        id: ldSound
+        parent: surfaceHost
+        active: false
+        anchors.fill: parent
+        /* Hide the outgoing surface on a waybar handoff (see surfaceHost). */
+        opacity: (pill.waybar && pill.surface.length > 0 && item && !item.open) ? 0 : 1
+        sourceComponent: SoundSurface {
+            s: pill.s
+            open: pill.soundOpen
+            morphCloseness: pill.morphCloseness
+            onRequestClose: pill.requestClose()
         }
     }
 
     Loader {
         id: ldCalendar
+        parent: surfaceHost
         active: false
         anchors.fill: parent
+        /* Hide the outgoing surface on a waybar handoff (see surfaceHost). */
+        opacity: (pill.waybar && pill.surface.length > 0 && item && !item.open) ? 0 : 1
         sourceComponent: Calendar {
             s: pill.s
             open: pill.calendarOpen
@@ -3389,8 +4307,11 @@ Item {
 
     Loader {
         id: ldWeather
+        parent: surfaceHost
         active: false
         anchors.fill: parent
+        /* Hide the outgoing surface on a waybar handoff (see surfaceHost). */
+        opacity: (pill.waybar && pill.surface.length > 0 && item && !item.open) ? 0 : 1
         sourceComponent: WeatherSurface {
             s: pill.s
             open: pill.weatherOpen
@@ -3401,8 +4322,11 @@ Item {
 
     Loader {
         id: ldLauncher
+        parent: surfaceHost
         active: false
         anchors.fill: parent
+        /* Hide the outgoing surface on a waybar handoff (see surfaceHost). */
+        opacity: (pill.waybar && pill.surface.length > 0 && item && !item.open) ? 0 : 1
         sourceComponent: Launcher {
             s: pill.s
             open: pill.launcherOpen
@@ -3413,8 +4337,11 @@ Item {
 
     Loader {
         id: ldClip
+        parent: surfaceHost
         active: false
         anchors.fill: parent
+        /* Hide the outgoing surface on a waybar handoff (see surfaceHost). */
+        opacity: (pill.waybar && pill.surface.length > 0 && item && !item.open) ? 0 : 1
         sourceComponent: Clipboard {
             s: pill.s
             open: pill.clipboardOpen
@@ -3425,8 +4352,11 @@ Item {
 
     Loader {
         id: ldFileTray
+        parent: surfaceHost
         active: false
         anchors.fill: parent
+        /* Hide the outgoing surface on a waybar handoff (see surfaceHost). */
+        opacity: (pill.waybar && pill.surface.length > 0 && item && !item.open) ? 0 : 1
         sourceComponent: FileTraySurface {
             s: pill.s
             open: pill.fileTrayOpen
@@ -3437,8 +4367,11 @@ Item {
 
     Loader {
         id: ldEmoji
+        parent: surfaceHost
         active: false
         anchors.fill: parent
+        /* Hide the outgoing surface on a waybar handoff (see surfaceHost). */
+        opacity: (pill.waybar && pill.surface.length > 0 && item && !item.open) ? 0 : 1
         sourceComponent: Emoji {
             s: pill.s
             open: pill.emojiOpen
@@ -3449,8 +4382,11 @@ Item {
 
     Loader {
         id: ldScratch
+        parent: surfaceHost
         active: false
         anchors.fill: parent
+        /* Hide the outgoing surface on a waybar handoff (see surfaceHost). */
+        opacity: (pill.waybar && pill.surface.length > 0 && item && !item.open) ? 0 : 1
         sourceComponent: Scratchpad {
             s: pill.s
             open: pill.scratchOpen
@@ -3461,8 +4397,11 @@ Item {
 
     Loader {
         id: ldWall
+        parent: surfaceHost
         active: false
         anchors.fill: parent
+        /* Hide the outgoing surface on a waybar handoff (see surfaceHost). */
+        opacity: (pill.waybar && pill.surface.length > 0 && item && !item.open) ? 0 : 1
         sourceComponent: Wallpaper {
             s: pill.s
             open: pill.wallpaperOpen
@@ -3473,8 +4412,11 @@ Item {
 
     Loader {
         id: ldPower
+        parent: surfaceHost
         active: false
         anchors.fill: parent
+        /* Hide the outgoing surface on a waybar handoff (see surfaceHost). */
+        opacity: (pill.waybar && pill.surface.length > 0 && item && !item.open) ? 0 : 1
         sourceComponent: Power {
             s: pill.s
             open: pill.powerOpen
@@ -3485,13 +4427,16 @@ Item {
 
     Loader {
         id: ldMedia
+        parent: surfaceHost
         active: false
         anchors.fill: parent
+        /* Hide the outgoing surface on a waybar handoff (see surfaceHost). */
+        opacity: (pill.waybar && pill.surface.length > 0 && item && !item.open) ? 0 : 1
 sourceComponent: Media {
             s: pill.s
             open: pill.mediaOpen
             morphCloseness: pill.morphCloseness
-            topFlat: (pill.mode === "game" || pill.stripBar) ? 1 : 0
+            topFlat: (pill.mode === "game" || pill.stripBar || pill.waybar) ? 1 : 0
             pinned: pill.pinned
             onRequestClose: pill.requestClose()
             onRequestExpand: {
@@ -3504,8 +4449,11 @@ sourceComponent: Media {
 
     Loader {
         id: ldTimer
+        parent: surfaceHost
         active: false
         anchors.fill: parent
+        /* Hide the outgoing surface on a waybar handoff (see surfaceHost). */
+        opacity: (pill.waybar && pill.surface.length > 0 && item && !item.open) ? 0 : 1
         sourceComponent: TimerSurface {
             s: pill.s
             open: pill.timerOpen
@@ -3516,8 +4464,11 @@ sourceComponent: Media {
 
     Loader {
         id: ldLink
+        parent: surfaceHost
         active: false
         anchors.fill: parent
+        /* Hide the outgoing surface on a waybar handoff (see surfaceHost). */
+        opacity: (pill.waybar && pill.surface.length > 0 && item && !item.open) ? 0 : 1
         sourceComponent: Link {
             s: pill.s
             open: pill.linkOpen
@@ -3528,10 +4479,14 @@ sourceComponent: Media {
 
     Loader {
         id: ldWifi
+        parent: surfaceHost
         active: false
         anchors.fill: parent
+        /* Hide the outgoing surface on a waybar handoff (see surfaceHost). */
+        opacity: (pill.waybar && pill.surface.length > 0 && item && !item.open) ? 0 : 1
         sourceComponent: WifiSurface {
             s: pill.s
+            screenName: pill.screenName
             open: pill.wifiOpen
             morphCloseness: pill.morphCloseness
             onRequestClose: pill.requestClose()
@@ -3540,8 +4495,11 @@ sourceComponent: Media {
 
     Loader {
         id: ldBt
+        parent: surfaceHost
         active: false
         anchors.fill: parent
+        /* Hide the outgoing surface on a waybar handoff (see surfaceHost). */
+        opacity: (pill.waybar && pill.surface.length > 0 && item && !item.open) ? 0 : 1
         sourceComponent: BtSurface {
             s: pill.s
             open: pill.btOpen
@@ -3552,8 +4510,11 @@ sourceComponent: Media {
 
     Loader {
         id: ldBattery
+        parent: surfaceHost
         active: false
         anchors.fill: parent
+        /* Hide the outgoing surface on a waybar handoff (see surfaceHost). */
+        opacity: (pill.waybar && pill.surface.length > 0 && item && !item.open) ? 0 : 1
         sourceComponent: BatterySurface {
             s: pill.s
             open: pill.batteryOpen
@@ -3564,8 +4525,11 @@ sourceComponent: Media {
 
     Loader {
         id: ldRecorder
+        parent: surfaceHost
         active: false
         anchors.fill: parent
+        /* Hide the outgoing surface on a waybar handoff (see surfaceHost). */
+        opacity: (pill.waybar && pill.surface.length > 0 && item && !item.open) ? 0 : 1
         sourceComponent: Recorder {
             s: pill.s
             screenName: pill.screenName
@@ -3577,8 +4541,11 @@ sourceComponent: Media {
 
     Loader {
         id: ldSysmon
+        parent: surfaceHost
         active: false
         anchors.fill: parent
+        /* Hide the outgoing surface on a waybar handoff (see surfaceHost). */
+        opacity: (pill.waybar && pill.surface.length > 0 && item && !item.open) ? 0 : 1
         sourceComponent: SysmonSurface {
             s: pill.s
             open: pill.sysmonOpen
@@ -3589,8 +4556,11 @@ sourceComponent: Media {
 
     Loader {
         id: ldAppearance
+        parent: surfaceHost
         active: false
         anchors.fill: parent
+        /* Hide the outgoing surface on a waybar handoff (see surfaceHost). */
+        opacity: (pill.waybar && pill.surface.length > 0 && item && !item.open) ? 0 : 1
         sourceComponent: Appearance {
             s: pill.s * pill.settingsScale
             open: pill.appearanceOpen
@@ -3602,8 +4572,11 @@ sourceComponent: Media {
 
     Loader {
         id: ldAppcat
+        parent: surfaceHost
         active: false
         anchors.fill: parent
+        /* Hide the outgoing surface on a waybar handoff (see surfaceHost). */
+        opacity: (pill.waybar && pill.surface.length > 0 && item && !item.open) ? 0 : 1
         sourceComponent: AppearanceSub {
             s: pill.s * pill.settingsScale
             open: pill.appcatOpen
@@ -3615,8 +4588,11 @@ sourceComponent: Media {
 
     Loader {
         id: ldDisplay
+        parent: surfaceHost
         active: false
         anchors.fill: parent
+        /* Hide the outgoing surface on a waybar handoff (see surfaceHost). */
+        opacity: (pill.waybar && pill.surface.length > 0 && item && !item.open) ? 0 : 1
         sourceComponent: DisplaySurface {
             s: pill.s * pill.settingsScale
             open: pill.displayOpen
@@ -3628,8 +4604,11 @@ sourceComponent: Media {
 
     Loader {
         id: ldModules
+        parent: surfaceHost
         active: false
         anchors.fill: parent
+        /* Hide the outgoing surface on a waybar handoff (see surfaceHost). */
+        opacity: (pill.waybar && pill.surface.length > 0 && item && !item.open) ? 0 : 1
         sourceComponent: ModulesSurface {
             s: pill.s * pill.settingsScale
             open: pill.modulesOpen
@@ -3641,8 +4620,11 @@ sourceComponent: Media {
 
     Loader {
         id: ldTheme
+        parent: surfaceHost
         active: false
         anchors.fill: parent
+        /* Hide the outgoing surface on a waybar handoff (see surfaceHost). */
+        opacity: (pill.waybar && pill.surface.length > 0 && item && !item.open) ? 0 : 1
         sourceComponent: ThemeSurface {
             s: pill.s * pill.settingsScale
             open: pill.themeOpen
@@ -3654,8 +4636,11 @@ sourceComponent: Media {
 
     Loader {
         id: ldAccent
+        parent: surfaceHost
         active: false
         anchors.fill: parent
+        /* Hide the outgoing surface on a waybar handoff (see surfaceHost). */
+        opacity: (pill.waybar && pill.surface.length > 0 && item && !item.open) ? 0 : 1
         sourceComponent: AccentSurface {
             s: pill.s * pill.settingsScale
             open: pill.accentOpen
@@ -3667,8 +4652,11 @@ sourceComponent: Media {
 
     Loader {
         id: ldGlass
+        parent: surfaceHost
         active: false
         anchors.fill: parent
+        /* Hide the outgoing surface on a waybar handoff (see surfaceHost). */
+        opacity: (pill.waybar && pill.surface.length > 0 && item && !item.open) ? 0 : 1
         sourceComponent: GlassSurface {
             s: pill.s * pill.settingsScale
             open: pill.glassOpen
@@ -3680,8 +4668,11 @@ sourceComponent: Media {
 
     Loader {
         id: ldFontcolor
+        parent: surfaceHost
         active: false
         anchors.fill: parent
+        /* Hide the outgoing surface on a waybar handoff (see surfaceHost). */
+        opacity: (pill.waybar && pill.surface.length > 0 && item && !item.open) ? 0 : 1
         sourceComponent: FontColorSurface {
             s: pill.s * pill.settingsScale
             open: pill.fontColorOpen
@@ -3693,8 +4684,11 @@ sourceComponent: Media {
 
     Loader {
         id: ldInterface
+        parent: surfaceHost
         active: false
         anchors.fill: parent
+        /* Hide the outgoing surface on a waybar handoff (see surfaceHost). */
+        opacity: (pill.waybar && pill.surface.length > 0 && item && !item.open) ? 0 : 1
         sourceComponent: InterfaceSurface {
             s: pill.s * pill.settingsScale
             open: pill.interfaceOpen
@@ -3706,8 +4700,11 @@ sourceComponent: Media {
 
     Loader {
         id: ldRightClick
+        parent: surfaceHost
         active: false
         anchors.fill: parent
+        /* Hide the outgoing surface on a waybar handoff (see surfaceHost). */
+        opacity: (pill.waybar && pill.surface.length > 0 && item && !item.open) ? 0 : 1
         sourceComponent: RightClickSurface {
             s: pill.s * pill.settingsScale
             open: pill.rightClickOpen
@@ -3719,8 +4716,11 @@ sourceComponent: Media {
 
     Loader {
         id: ldFontpicker
+        parent: surfaceHost
         active: false
         anchors.fill: parent
+        /* Hide the outgoing surface on a waybar handoff (see surfaceHost). */
+        opacity: (pill.waybar && pill.surface.length > 0 && item && !item.open) ? 0 : 1
         sourceComponent: FontPicker {
             s: pill.s * pill.settingsScale
             open: pill.fontpickerOpen
@@ -3732,8 +4732,11 @@ sourceComponent: Media {
 
     Loader {
         id: ldStyles
+        parent: surfaceHost
         active: false
         anchors.fill: parent
+        /* Hide the outgoing surface on a waybar handoff (see surfaceHost). */
+        opacity: (pill.waybar && pill.surface.length > 0 && item && !item.open) ? 0 : 1
         sourceComponent: SurfaceStyles {
             s: pill.s * pill.settingsScale
             open: pill.surfacestylesOpen
@@ -3745,8 +4748,11 @@ sourceComponent: Media {
 
     Loader {
         id: ldProfile
+        parent: surfaceHost
         active: false
         anchors.fill: parent
+        /* Hide the outgoing surface on a waybar handoff (see surfaceHost). */
+        opacity: (pill.waybar && pill.surface.length > 0 && item && !item.open) ? 0 : 1
         sourceComponent: Profile {
             s: pill.s * pill.settingsScale
             open: pill.profileOpen
@@ -3758,8 +4764,11 @@ sourceComponent: Media {
 
     Loader {
         id: ldUpdate
+        parent: surfaceHost
         active: false
         anchors.fill: parent
+        /* Hide the outgoing surface on a waybar handoff (see surfaceHost). */
+        opacity: (pill.waybar && pill.surface.length > 0 && item && !item.open) ? 0 : 1
         sourceComponent: UpdateSurface {
             s: pill.s * pill.settingsScale
             open: pill.updateOpen
@@ -3771,8 +4780,11 @@ sourceComponent: Media {
 
     Loader {
         id: ldLock
+        parent: surfaceHost
         active: false
         anchors.fill: parent
+        /* Hide the outgoing surface on a waybar handoff (see surfaceHost). */
+        opacity: (pill.waybar && pill.surface.length > 0 && item && !item.open) ? 0 : 1
         sourceComponent: LockSettings {
             s: pill.s * pill.settingsScale
             open: pill.lockSettingsOpen
@@ -3793,23 +4805,63 @@ sourceComponent: Media {
         screenName: pill.screenName
         suppressed: pill.surfaceOpen || pill.held
         expanded: pill.expanded
+        workspaceFlash: !pill.waybar
         visible: false
         enabled: false
     }
 
+    /**
+     * Toasts keep the bar at rest in waybar mode and become a centred card below
+     * it, mako/swaync style. Normal modes still fill the morphed pill, exactly as
+     * before.
+     */
+    Item {
+        id: toastHost
+        readonly property bool shown: pill.toastShown
+
+        /** Waybar fades the whole card; normal modes let the loader fade and the pill morph. */
+        visible: pill.waybar ? opacity > 0.01 : shown
+        opacity: pill.waybar ? (shown ? 1 : 0) : 1
+        x: pill.toastX
+        y: pill.toastY
+        width: pill.toastCardW
+        height: pill.toastCardH
+
+        Behavior on opacity { NumberAnimation { duration: Motion.pillStandard; easing.type: Motion.cardEase } }
+
+        /** Follow the bar's own slide when auto-hide pulls it off the top. */
+        Behavior on y {
+            NumberAnimation {
+                duration: Motion.pillMorph
+                easing.type: Motion.pillEase
+                easing.bezierCurve: Motion.morphCurve
+            }
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            visible: pill.waybar
+            radius: 16 * pill.s
+            color: pill.waybarPanel
+            border.width: 1
+            border.color: Theme.hairSoft
+        }
+    }
+
     Loader {
         id: toastLoader
+        parent: toastHost
         active: pill.toastActive
         anchors.fill: parent
         anchors.topMargin: 12 * pill.s
         anchors.leftMargin: 16 * pill.s
         anchors.rightMargin: 16 * pill.s
         anchors.bottomMargin: 12 * pill.s
-        enabled: pill.mode === "toast"
-        opacity: pill.mode === "toast" ? 1 : 0
+        enabled: pill.toastShown
+        opacity: pill.toastShown ? 1 : 0
         visible: opacity > 0.01
         Behavior on opacity {
-            NumberAnimation { duration: Motion.pillStandard; easing.type: Motion.easeStandard }
+            NumberAnimation { duration: Motion.pillStandard; easing.type: Motion.cardEase }
         }
 
         sourceComponent: Item {
@@ -3821,7 +4873,7 @@ sourceComponent: Media {
                 anchors.right: parent.right
                 anchors.top: parent.top
                 s: pill.s
-                live: pill.mode === "toast"
+                live: pill.toastShown
                 notif: Notifs.popups.length > 0 ? Notifs.popups[Notifs.popups.length - 1] : null
             }
 

@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Effects
 import Quickshell.Io
 import Quickshell.Services.Pipewire
 import "../Singletons"
@@ -33,50 +32,8 @@ PillSurface {
     readonly property var sink: Pipewire.defaultAudioSink
     readonly property var source: Pipewire.defaultAudioSource
 
-    /**
-     * Output devices the user can make default: real sinks only, never the
-     * per-app playback streams. Sorted by label so the list order stays stable
-     * as nodes appear and vanish.
-     */
-    readonly property var outputSinks: {
-        void Pipewire.nodes.values;
-        var out = [];
-        var all = Pipewire.nodes.values;
-        for (var i = 0; i < all.length; i++) {
-            var n = all[i];
-            if (n && n.isSink && !n.isStream && n.audio)
-                out.push(n);
-        }
-        out.sort((a, b) => root.deviceLabel(a).localeCompare(root.deviceLabel(b)));
-        return out;
-    }
-
-    /**
-     * Input devices the user can make default: real sources only. The sink
-     * monitors that Pipewire exposes alongside real mics also match isSink=false,
-     * so they are dropped by name to keep the list to actual capture devices.
-     */
-    readonly property var inputSources: {
-        void Pipewire.nodes.values;
-        var out = [];
-        var all = Pipewire.nodes.values;
-        for (var i = 0; i < all.length; i++) {
-            var n = all[i];
-            if (n && !n.isSink && !n.isStream && n.audio && !/monitor/i.test(n.name || ""))
-                out.push(n);
-        }
-        out.sort((a, b) => root.deviceLabel(a).localeCompare(root.deviceLabel(b)));
-        return out;
-    }
-
-    function deviceLabel(node) {
-        if (!node)
-            return "";
-        return node.description || node.nickname || node.name || "";
-    }
-
-    /** Which device dropdown is open: "out", "in", or "" for none. */
-    property string openPicker: ""
+    /** Ask the pill to open another surface; wired so the header's music glyph can open Sound. */
+    signal requestSurface(string name)
 
     property int focusIndex: -1
     readonly property int faderCount: faders.length
@@ -142,11 +99,7 @@ PillSurface {
         interval: Motion.standard
     }
 
-    onActiveChanged: {
-        focusIndex = active ? 0 : -1;
-        if (!active)
-            openPicker = "";
-    }
+    onActiveChanged: focusIndex = active ? 0 : -1
 
     /**
      * Nudge the focused fader by `deltaPct` percent. Returns true when a fader
@@ -194,7 +147,7 @@ PillSurface {
     }
 
     PwObjectTracker {
-        objects: [root.sink, root.source].concat(root.outputSinks).concat(root.inputSources).filter(Boolean)
+        objects: [root.sink, root.source].filter(Boolean)
     }
 
     /**
@@ -402,6 +355,12 @@ PillSurface {
                 onToggled: root.openPicker = root.openPicker === "in" ? "" : "in"
             }
             IconChip {
+                glyph: "music"
+                tipTitle: "Sound"
+                tipDesc: "Equalizer, apps & mic"
+                onToggled: root.requestSurface("sound")
+            }
+            IconChip {
                 glyph: "awake"
                 on: Flags.keepAwake
                 tipTitle: "Keep awake"
@@ -436,7 +395,6 @@ PillSurface {
         color: root.styled ? Theme.border : Theme.hair
     }
 
-    /**
      * Device dropdown overlay. Both the output and input pickers reuse this: the
      * `kind` ("out"/"in") keys it to root.openPicker, `model` is the node list,
      * `current` is the active default, and `onPick` writes the matching

@@ -24,6 +24,8 @@ PillSurface {
     mRight: 16
     mBottom: 13
 
+    property string screenName: ""
+
     readonly property var devices: (typeof Networking !== "undefined" && Networking && Networking.devices) ? Networking.devices.values : []
     readonly property var wifiDev: devices.find(function(d) { return d && d.type === DeviceType.Wifi }) || null
     readonly property string wifiIface: wifiDev ? (wifiDev.name || "wlan0") : "wlan0"
@@ -657,6 +659,28 @@ PillSurface {
                                         name: "lock-outline"
                                         color: netItem.isActive ? Theme.vermLit : Theme.iconDim
                                         stroke: 1.9
+                                    }
+                                }
+
+                                Item {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    visible: netItem.isActive && WifiShare.available
+                                    width: 15 * root.s
+                                    height: 15 * root.s
+
+                                    GlyphIcon {
+                                        anchors.fill: parent
+                                        name: "qrcode"
+                                        color: qrIconArea.containsMouse ? Theme.cream : Theme.vermLit
+                                        stroke: 1.7
+                                    }
+
+                                    MouseArea {
+                                        id: qrIconArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: WifiShare.toggle(root.screenName, root.wifiIface)
                                     }
                                 }
 
