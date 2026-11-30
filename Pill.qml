@@ -1239,6 +1239,10 @@ Item {
             return launcherIcon.mapToItem(pill, launcherIcon.width / 2, launcherIcon.height + drop * 0.55);
         if (soulTarget === "appearance")
             return appearanceIcon.mapToItem(pill, appearanceIcon.width / 2, appearanceIcon.height + drop * 0.55);
+        if (soulTarget === "update")
+            return updateIcon.mapToItem(pill, updateIcon.width / 2, updateIcon.height + drop * 0.55);
+        if (soulTarget === "compress")
+            return compressIcon.mapToItem(pill, compressIcon.width / 2, compressIcon.height + drop * 0.55);
         if (soulTarget === "profile")
             return profileIcon.mapToItem(pill, profileIcon.width / 2, profileIcon.height + drop * 0.55);
         if (soulTarget === "ws" && soulWsIndex >= 0) {
@@ -1307,16 +1311,22 @@ Item {
                 graceTimer.stop();
             }
         } else {
-            if (!pinned && !surfaceOpen && !revealSession)
-                hoverLatch = false;
+            /* Don't drop the latch the instant the pointer leaves. graceTimer
+             * keeps the expanded pill up for a short linger, so slipping off
+             * the edge -- or the strip -> pill handoff -- does not snap it
+             * shut on every tiny pointer move. Re-entering hover cancels it.
+             * Pinned / surface / reveal states stay open on their own anyway. */
             graceTimer.restart();
             revealTimer.start();
         }
     }
 
+    /** Linger after the pointer leaves the pill, in milliseconds. */
+    readonly property int hoverGraceMs: 1500
+
     Timer {
         id: graceTimer
-        interval: 300
+        interval: hoverGraceMs
         onTriggered: {
             if (pill.morphCloseness < 0.95) {
                 graceTimer.restart();
@@ -1329,11 +1339,12 @@ Item {
     /**
      * Ends a reveal session once the pointer has left the reveal strip and the
      * collapsed pill (and nothing else holds the pill open). The interval is a
-     * grace window so the strip -> pill handoff never drops the session mid-move.
+     * grace window so the strip -> pill handoff never drops the session mid-move,
+     * and so the revealed pill lingers briefly after the pointer leaves.
      */
     Timer {
         id: revealTimer
-        interval: 350
+        interval: hoverGraceMs
         onTriggered: {
             if (!pill.hovered && !pill.pinned && !pill.surfaceOpen)
                 pill.revealSession = false;
@@ -3130,8 +3141,40 @@ Item {
                     GlyphIcon {
                         anchors.fill: parent
                         name: "download"
-                        color: updateArea.containsMouse ? Theme.cream : Theme.iconDim
+                        color: (Updates.pending > 0 || updateArea.containsMouse)
+                            ? Theme.cream : Theme.iconDim
                         stroke: 1.7
+                    }
+
+                    /* Pending-update count, pinned to the icon's top-right so it
+                     * reads as a badge rather than a second icon. Kept small and
+                     * medium-weight to match the pill's other micro-labels; the
+                     * number caps at 99+ so three characters still fit the dot.
+                     */
+                    Rectangle {
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.rightMargin: -2 * pill.s
+                        anchors.topMargin: -3 * pill.s
+                        width: (String(Math.min(Updates.pending, 99)).length > 1
+                            ? 14 : 11) * pill.s
+                        height: 11 * pill.s
+                        radius: width / 2
+                        color: Theme.vermLit
+                        border.width: 1 * pill.s
+                        border.color: Theme.cardTop
+                        visible: Updates.pending > 0
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: Updates.pending > 99 ? "99+" : String(Updates.pending)
+                            color: Theme.bright
+                            font.family: Theme.font
+                            font.pixelSize: 7 * pill.s
+                            font.weight: Font.Medium
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                        }
                     }
 
                     MouseArea {
@@ -3141,6 +3184,7 @@ Item {
                         hoverEnabled: true
                         enabled: hover.live
                         cursorShape: Qt.PointingHandCursor
+                        onContainsMouseChanged: if (containsMouse) pill.soulTarget = "update"
                         onClicked: Quickshell.execDetached([
                             "kitty",
                             "-T",
@@ -3160,8 +3204,8 @@ Item {
                     GlyphIcon {
                         anchors.fill: parent
                         name: "layers"
-                        color: Compress.active ? Theme.vermLit
-                            : (compressArea.containsMouse ? Theme.cream : Theme.iconDim)
+                        color: (Compress.active || compressArea.containsMouse)
+                            ? Theme.cream : Theme.iconDim
                         stroke: 1.7
                     }
 
@@ -3172,6 +3216,7 @@ Item {
                         hoverEnabled: true
                         enabled: hover.live
                         cursorShape: Qt.PointingHandCursor
+                        onContainsMouseChanged: if (containsMouse) pill.soulTarget = "compress"
                         onClicked: Quickshell.execDetached([
                             Quickshell.env("HOME") + "/.local/bin/compress10mb",
                             "--pick"
