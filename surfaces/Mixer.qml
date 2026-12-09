@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 import Quickshell.Io
 import Quickshell.Services.Pipewire
 import "../Singletons"
@@ -31,6 +32,14 @@ PillSurface {
 
     readonly property var sink: Pipewire.defaultAudioSink
     readonly property var source: Pipewire.defaultAudioSource
+    readonly property var outputSinks: Sound.outputSinks
+    readonly property var inputSources: Sound.inputSources
+
+    property string openPicker: ""
+
+    function deviceLabel(node) {
+        return Sound.label(node);
+    }
 
     /** Ask the pill to open another surface; wired so the header's music glyph can open Sound. */
     signal requestSurface(string name)
@@ -99,7 +108,11 @@ PillSurface {
         interval: Motion.standard
     }
 
-    onActiveChanged: focusIndex = active ? 0 : -1
+    onActiveChanged: {
+        focusIndex = active ? 0 : -1;
+        if (!active)
+            root.openPicker = "";
+    }
 
     /**
      * Nudge the focused fader by `deltaPct` percent. Returns true when a fader
@@ -395,6 +408,7 @@ PillSurface {
         color: root.styled ? Theme.border : Theme.hair
     }
 
+    /**
      * Device dropdown overlay. Both the output and input pickers reuse this: the
      * `kind` ("out"/"in") keys it to root.openPicker, `model` is the node list,
      * `current` is the active default, and `onPick` writes the matching

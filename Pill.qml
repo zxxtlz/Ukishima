@@ -4111,6 +4111,7 @@ Item {
         }
     }
 
+    /**
      * Compression face. The pill body is the loading bar: the resting capsule
      * stretches sideways into a layers glyph, the file name and a live
      * percentage, with a thin determinate track riding the bottom edge. It uses
@@ -4184,6 +4185,10 @@ Item {
                 radius: parent.radius
                 color: Theme.vermLit
                 Behavior on width { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
+            }
+        }
+    }
+
     /**
      * Hold the finished bar at 100% for a moment, then let the pill settle back
      * to its resting face. A failed job skips the hold: there is nothing worth
