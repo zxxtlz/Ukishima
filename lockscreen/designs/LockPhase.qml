@@ -1,11 +1,6 @@
 import QtQuick
 import ".."
 
-/**
- * Phase — a centred login panel with a red folio spine, the compound glyph
- * behind it, clock above and the media card below. Adapted from Chaldea's
- * phase-lock formation.
- */
 Item {
     id: root
 
@@ -203,7 +198,7 @@ Item {
             LockWifi {
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
-                visible: root.host ? root.host.showWifi && wifiDev !== null : false
+                visible: root.host ? root.host.showWifi : false
             }
 
             LockBattery {

@@ -1,11 +1,6 @@
 import QtQuick
 import ".."
 
-/**
- * Relay — a vertical wordmark on the left, the clock and password field in the
- * middle, and the compound glyph in a bay on the right. Adapted from Chaldea's
- * relay-index study; the media card, wifi and battery stay live.
- */
 Item {
     id: root
 
@@ -267,7 +262,7 @@ Item {
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 26 * root.s
             opacity: root.stage(0.30, 0.58, 1)
-            visible: root.host ? root.host.showWifi && wifiDev !== null : false
+            visible: root.host ? root.host.showWifi : false
         }
 
         LockBattery {

@@ -1,15 +1,4 @@
 #!/bin/sh
-# File-tray preview: print a cached still for a file, generating it on first
-# use. Only video needs one — images are drawn straight from the source by the
-# tile (sourceSize caps the decode) and text files get a live excerpt, so this
-# stays on the tools the wallpaper/recording previews already depend on
-# (ffmpeg) and adds nothing new.
-#
-#   tray-thumbs.sh <file>   -> prints the png path, or nothing if unrenderable
-#
-# The key carries the source mtime, so an edited video regenerates instead of
-# showing a stale frame. Old keys are not pruned; they are small and bounded by
-# how many videos the tray has ever held.
 src="$1"
 [ -f "$src" ] || exit 0
 
@@ -26,8 +15,8 @@ fi
 
 case "$(printf '%s' "$src" | tr '[:upper:]' '[:lower:]')" in
     *.mp4 | *.mkv | *.webm | *.mov | *.avi | *.m4v)
-        ffmpeg -y -ss 1 -i "$src" -frames:v 1 -vf scale=320:-2 "$out.tmp.png" >/dev/null 2>&1 \
-            || ffmpeg -y -ss 0 -i "$src" -frames:v 1 -vf scale=320:-2 "$out.tmp.png" >/dev/null 2>&1
+        ffmpeg -y -ss 1 -i "$src" -frames:v 1 -vf scale=320:-2 "$out.tmp.png" >/dev/null 2>&1
+        [ -s "$out.tmp.png" ] || ffmpeg -y -ss 0 -i "$src" -frames:v 1 -vf scale=320:-2 "$out.tmp.png" >/dev/null 2>&1
         ;;
 esac
 

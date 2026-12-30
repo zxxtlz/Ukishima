@@ -4,13 +4,6 @@ import QtQuick
 import "../Singletons"
 import "../components"
 
-/**
- * 報 INBOX surface: the notification center. Grouped per app with critical
- * entries pinned above the fold, an inline clear-all, a do-not-disturb chip in
- * the header, and a silence empty state; opening marks all notifications seen
- * after a short beat so unread embers register first. Exposes `desiredW` for
- * the pill's morph and docks Ame as a seam at the focused row.
- */
 PillSurface {
     id: root
 
@@ -21,19 +14,8 @@ PillSurface {
 
     readonly property real desiredW: 330 * s
 
-    /**
-     * Row-soul focus registry. Each hoverable row reports itself here; the bead
-     * docks as a glowing seam at the left edge of the focused row and hides
-     * when nothing is focused.
-     */
     property Item focusRowItem: null
 
-    /**
-     * Sticky: once a row has been focused the seam stays parked on it when the
-     * pointer leaves, gliding to the next focused row instead of re-waking
-     * from the pill centre on every hover. Cleared only when the surface
-     * closes.
-     */
     function reportRowHover(item, hovered) {
         if (hovered)
             focusRowItem = item;
@@ -72,10 +54,6 @@ PillSurface {
         onTriggered: Notifs.markAllSeen()
     }
 
-    /**
-     * Ember mark: a small flame-glow dot over a soft halo, the unread marker
-     * shared by the header badge and unread notification titles.
-     */
     component Ember: Item {
         id: ember
         property real size: 4 * root.s
@@ -101,17 +79,20 @@ PillSurface {
         }
     }
 
-    /**
-     * Single inbox entry: icon tile or diamond, body text, ×N coalesce badge,
-     * age label that cross-fades into a dismiss glyph on hover. Critical
-     * entries gain a vermilion left hairline and cream emphasis.
-     */
     component NotifRow: Rectangle {
         id: nrow
 
         required property var entry
         property bool critical: false
         readonly property var n: entry.n
+        readonly property var acts: {
+            var a = (nrow.n && nrow.n.actions) ? nrow.n.actions : [];
+            var out = [];
+            for (var i = 0; i < a.length && out.length < 2; i++)
+                if (a[i].text && a[i].text.length > 0)
+                    out.push(a[i]);
+            return out;
+        }
 
         width: parent ? parent.width : 0
         height: 26 * root.s
@@ -181,7 +162,7 @@ PillSurface {
         Text {
             anchors.left: nrowTile.right
             anchors.leftMargin: 8 * root.s
-            anchors.right: nrowRight.left
+            anchors.right: nrow.acts.length > 0 ? nrowActs.left : nrowRight.left
             anchors.rightMargin: 8 * root.s
             anchors.verticalCenter: parent.verticalCenter
             text: nrow.n.body.length > 0 ? nrow.n.body : nrow.n.summary
@@ -192,6 +173,50 @@ PillSurface {
             elide: Text.ElideRight
             maximumLineCount: 1
             textFormat: Text.PlainText
+        }
+
+        Row {
+            id: nrowActs
+            visible: nrow.acts.length > 0
+            anchors.right: nrowRight.left
+            anchors.rightMargin: 6 * root.s
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 4 * root.s
+
+            Repeater {
+                model: nrow.acts
+
+                Rectangle {
+                    id: actPill
+                    required property var modelData
+                    height: 17 * root.s
+                    width: Math.min(actLabel.implicitWidth, 74 * root.s) + 12 * root.s
+                    radius: 999
+                    color: actArea.containsMouse ? Theme.frameBg : Theme.tileBg
+                    border.width: 1
+                    border.color: Theme.border
+
+                    Text {
+                        id: actLabel
+                        anchors.centerIn: parent
+                        width: Math.min(implicitWidth, 74 * root.s)
+                        text: actPill.modelData.text
+                        color: Theme.vermLit
+                        font.family: Theme.font
+                        font.pixelSize: 8.5 * root.s
+                        font.weight: Font.DemiBold
+                        elide: Text.ElideRight
+                    }
+
+                    MouseArea {
+                        id: actArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: Notifs.invokeEntryAction(nrow.entry, actPill.modelData)
+                    }
+                }
+            }
         }
 
         Row {
@@ -262,8 +287,6 @@ PillSurface {
         spacing: 4 * root.s
 
         Item {
-            //* z above the list so the DND chip's tooltip clears the rows,
-            //* the same way the mixer's header z clears the faders.
             z: 5
             width: parent.width
             height: 24 * root.s
@@ -377,8 +400,6 @@ PillSurface {
                     }
                 }
 
-                //* Moved here from the mixer header: silence belongs with the
-                //* inbox it silences. Lit vermilion while armed.
                 IconChip {
                     anchors.verticalCenter: parent.verticalCenter
                     s: root.s

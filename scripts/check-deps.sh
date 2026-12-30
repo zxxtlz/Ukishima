@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Report missing Ukishima dependencies. The list lives in dependencies.json;
-# entries tagged with a compositor are only checked on that session.
 set -eu
 
 SELF=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -46,7 +44,6 @@ command -v jq >/dev/null 2>&1 || {
   exit 2
 }
 
-# Arch package names are the default; pkgAlt overrides them for other managers.
 pm=""
 for candidate in pacman apt-get dnf zypper apk xbps-install emerge brew; do
   if command -v "$candidate" >/dev/null 2>&1; then
@@ -278,20 +275,11 @@ fi
 
 if [ "$mode" = install ]; then
   if [ -n "$core_rows" ]; then
+    printf '\033[1;31mMissing required dependencies:\033[0m\n'
     printf '%s' "$core_rows" | while IFS=$'\x1f' read -r id why pkgs; do
       [ -n "$id" ] || continue
-      printf '  \033[1;33mmissing: %s (%s)\033[0m\n' "$why" "$pkgs"
+      printf '  %s (%s)\n' "$id" "$pkgs"
     done
-  fi
-  if [ -n "$nudge_rows" ]; then
-    printf '%s' "$nudge_rows" | while IFS=$'\x1f' read -r id why; do
-      [ -n "$id" ] || continue
-      printf '  \033[1;33moptional: %s\033[0m\n' "$id"
-    done
-  fi
-  if [ -n "$core_pkgs" ]; then
-    pkgs=$(printf '%s\n' $core_pkgs | sed '/^$/d' | sort -u | tr '\n' ' ' | sed 's/ $//')
-    printf '  install required packages with: %s\n' "$(install_cmd "$pkgs")"
   fi
   [ -n "$core_rows" ] && exit 1
   exit 0

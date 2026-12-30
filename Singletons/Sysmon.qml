@@ -3,35 +3,12 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 
-/**
- * System-vitals backend for the 系 SYSTEM surface. Polls CPU, memory, swap,
- * network, disk and (when a discrete GPU is present) GPU load, temperature and
- * VRAM, exposing them as live properties the surface binds to. The cheap /proc
- * and hwmon reads refresh every 500ms while the surface is open (1s in the
- * ambient waybar, which only draws CPU/memory/temp); the GPU query and the
- * disk/uptime reads run only while the surface is open, on 1s and 5s cadences.
- * Opening the surface primes all of them at once so the dials populate
- * immediately.
- *
- * CPU load is a two-sample delta of /proc/stat (busy vs total jiffies); network
- * rates are a two-sample delta of /proc/net/dev summed over every interface but
- * loopback, divided by the fast interval. CPU temperature resolves once to the
- * most accurate hwmon sensor available: AMD Tdie, else Intel "Package id 0",
- * else AMD Tctl, else the first temp1_input. The GPU path resolves once to
- * nvidia (nvidia-smi), AMD (sysfs gpu_busy_percent) or none; an Intel-only or
- * GPU-less machine reports `hasGpu` false so the surface drops to two dials and
- * hides the VRAM cell. Disk is the root filesystem's used percent.
- */
 Singleton {
     id: root
 
     property bool open: false
-    /**
-     * Keep polling for a surface that is always on screen, like the waybar
-     * display's load cluster. `open` remains the SYSTEM surface's own gate, so
-     * closing that surface never stops an ambient bar from refreshing.
-     */
     property bool ambient: false
+    property bool ambientGpu: false
 
     property int cpu: 0
     property int cpuTemp: -1
@@ -56,15 +33,9 @@ Singleton {
     property int diskPct: 0
     property string uptime: ""
 
-    /**
-     * Which dials and stat cells this machine should show. Exposed here so the
-     * default surface and every Chaldea-style design read the same list, and a
-     * GPU-less machine drops the same items in all of them.
-     */
     readonly property var dialKeys: hasGpu ? ["cpu", "gpu", "mem"] : ["cpu", "mem"]
     readonly property var cellKeys: hasVram ? ["net", "disk", "swap", "vram"] : ["net", "disk", "swap"]
 
-    /** Dial formatting shared by the designs (CPU/GPU percent, memory GB). */
     function dialValue(key) {
         return key === "cpu" ? cpu : key === "gpu" ? gpu : memPct;
     }
@@ -82,7 +53,6 @@ Singleton {
         return "/ " + memTotalGb.toFixed(0) + " GB";
     }
 
-    /** Stat-cell formatting shared by the designs. */
     function statLabel(key) {
         return key === "net" ? "Net · MB/s"
             : key === "disk" ? "Disk · %"
@@ -94,7 +64,6 @@ Singleton {
             : key === "swap" ? swapUsedGb.toFixed(1)
             : vramUsedGb.toFixed(1) + " / " + vramTotalGb.toFixed(0);
     }
-    /** Percentage for a stat's bar, or -1 when the source has no usable total. */
     function statPct(key) {
         if (key === "disk")
             return diskPct;
@@ -121,17 +90,17 @@ Singleton {
         prevRx = 0;
         prevNetTime = 0;
         fastProc.running = true;
-        /* An ambient waybar only draws CPU/memory/temp, so the GPU and
-           disk/uptime polls are primed only for the SYSTEM surface itself. */
-        if (!root.open)
+        if (!root.open && !root.ambient)
             return;
-        if (hasGpu)
+        if (hasGpu && (root.open || root.ambientGpu))
             gpuProc.running = true;
-        slowProc.running = true;
+        if (!slowProc.running)
+            slowProc.running = true;
     }
 
     onOpenChanged: if (open) primeAll()
     onAmbientChanged: if (ambient) primeAll()
+    onAmbientGpuChanged: if (ambientGpu && hasGpu) gpuProc.running = true
 
     function fmtUptime(sec) {
         var d = Math.floor(sec / 86400);
@@ -151,7 +120,10 @@ Singleton {
             + "[ -z \"$tp\" ] && for h in /sys/class/hwmon/hwmon*; do [ -r \"$h/temp1_input\" ] && { tp=\"$h/temp1_input\"; break; }; done; "
             + "echo \"TEMP $tp\"; "
             + "if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then echo 'GPU nvidia'; "
-            + "else for d in /sys/class/drm/card*/device; do [ -r \"$d/vendor\" ] || continue; [ \"$(cat \"$d/vendor\")\" = 0x1002 ] && [ -r \"$d/gpu_busy_percent\" ] && { v=0; [ -r \"$d/mem_info_vram_total\" ] && v=1; echo \"GPU amd $d $v\"; break; }; done; fi"]
+            + "else intel=''; found=''; for d in /sys/class/drm/card*/device; do [ -r \"$d/vendor\" ] || continue; v=$(cat \"$d/vendor\"); "
+            + "if [ \"$v\" = 0x1002 ] && [ -r \"$d/gpu_busy_percent\" ]; then vram=0; [ -r \"$d/mem_info_vram_total\" ] && vram=1; echo \"GPU amd $d $vram\"; found=1; break; fi; "
+            + "if [ \"$v\" = 0x8086 ] && [ -z \"$intel\" ]; then intel=\"$d\"; fi; done; "
+            + "if [ -z \"$found\" ] && [ -n \"$intel\" ]; then echo \"GPU intel $intel 0\"; fi; fi"]
         stdout: StdioCollector {
             onStreamFinished: {
                 var lines = this.text.split("\n");
@@ -168,6 +140,11 @@ Singleton {
                         root.amdDev = p.slice(2, p.length - 1).join(" ");
                         root.hasGpu = true;
                         root.hasVram = p[p.length - 1] === "1";
+                    } else if (p[0] === "GPU" && p[1] === "intel") {
+                        root.gpuVendor = "intel";
+                        root.amdDev = p.slice(2, p.length - 1).join(" ");
+                        root.hasGpu = true;
+                        root.hasVram = false;
                     }
                 }
                 if (root.gpuVendor.length === 0)
@@ -256,8 +233,10 @@ Singleton {
                     var p = lines[i].trim().split(/\s+/);
                     if (p[0] === "BUSY")
                         root.gpu = Math.max(0, Math.min(100, Math.round(parseFloat(p[1]) || 0)));
-                    else if (p[0] === "TEMP")
-                        root.gpuTemp = Math.round((parseFloat(p[1]) || 0) / 1000);
+                    else if (p[0] === "TEMP") {
+                        var tv = parseFloat(p[1]) || 0;
+                        root.gpuTemp = tv > 0 ? Math.round(tv / 1000) : -1;
+                    }
                     else if (p[0] === "VU")
                         root.vramUsedGb = (parseFloat(p[1]) || 0) / 1073741824;
                     else if (p[0] === "VT")
@@ -286,8 +265,6 @@ Singleton {
     }
 
     Timer {
-        /* 500ms keeps the SYSTEM surface's dials lively; the ambient waybar only
-           draws integer CPU/temp, so it can refresh at 1s. */
         interval: root.open ? 500 : 1000
         running: root.open || root.ambient
         repeat: true
@@ -296,14 +273,14 @@ Singleton {
 
     Timer {
         interval: 1000
-        running: root.open && root.hasGpu
+        running: (root.open || root.ambientGpu) && root.hasGpu
         repeat: true
         onTriggered: if (!gpuProc.running) gpuProc.running = true
     }
 
     Timer {
         interval: 5000
-        running: root.open
+        running: root.open || root.ambient
         repeat: true
         onTriggered: if (!slowProc.running) slowProc.running = true
     }

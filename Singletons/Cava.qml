@@ -3,21 +3,8 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import Quickshell.Services.Pipewire
 
-/**
- * Live audio spectrum for the rest-pill visualizer. A headless cava captures the
- * default sink monitor, so the bars answer to any system sound (music, a
- * background video, a game) instead of one MPRIS player. cava runs the FFT and
- * smoothing; we only parse its raw ascii frames into normalized 0..1 levels.
- *
- * Silence arrives as an all-zero frame every tick, which `active` debounces into
- * a clean play/stop signal so the glyph morph does not flap between tracks.
- *
- * cava is an optional dependency: the in-app updater only merges config files and
- * never installs packages, so a machine that pulled an update without cava on it
- * must degrade cleanly. We probe for the binary once and only ever spawn it when
- * it is actually present, which keeps the plain clock on those machines.
- */
 Singleton {
     id: root
 
@@ -27,13 +14,30 @@ Singleton {
 
     property bool available: false
     readonly property bool wanted: Flags.musicViz && available
+        && (Flags.mainDisplay === "strip" || Flags.mainDisplay === "minimal")
+    readonly property bool hot: root.active || Players.playing
 
-    /**
-     * autosens is off so a silent browser holding the sink stays at zero bars
-     * instead of autosens amplifying the noise floor up to full range and tripping
-     * the visualizer on dead silence. The trade is a fixed gain, tuned so real
-     * music fills the bars while silence stays under the activate threshold.
-     */
+    function syncRun() {
+        if (!root.wanted) {
+            stopLinger.stop();
+            cavaProc.running = false;
+            return;
+        }
+        if (root.hot) {
+            stopLinger.stop();
+            if (!cavaProc.running)
+                cavaProc.running = true;
+        } else if (cavaProc.running && !stopLinger.running) {
+            stopLinger.restart();
+        }
+    }
+
+    function wake() {
+        root.active = true;
+        idle.restart();
+        root.syncRun();
+    }
+
     readonly property string config: "[general]\n"
         + "bars = " + bars + "\nframerate = 30\nautosens = 0\nsensitivity = 5500\n"
         + "[input]\nmethod = pipewire\nsource = auto\n"
@@ -42,8 +46,27 @@ Singleton {
         + "channels = mono\nmono_option = average\n"
         + "[smoothing]\nnoise_reduction = 0.77\n"
 
-    onWantedChanged: cavaProc.running = wanted
-    Component.onCompleted: cavaProc.running = wanted
+    onWantedChanged: root.syncRun()
+    onHotChanged: root.syncRun()
+    Component.onCompleted: root.syncRun()
+
+    PwObjectTracker {
+        objects: Pipewire.defaultAudioSink ? [Pipewire.defaultAudioSink] : []
+    }
+
+    PwNodePeakMonitor {
+        id: peaks
+        node: Pipewire.defaultAudioSink
+        enabled: root.wanted && !root.hot && !cavaProc.running
+    }
+
+    Timer {
+        id: probe
+        interval: 250
+        repeat: true
+        running: peaks.enabled
+        onTriggered: if (peaks.peak > 0.005) root.wake()
+    }
 
     Process {
         running: true
@@ -67,24 +90,11 @@ Singleton {
                     if (v > peak)
                         peak = v;
                 }
-                /**
-                 * Silence frames stop mattering once the morph has settled back
-                 * to the clock, so skip the 60Hz levels churn while both the
-                 * frame and the stored levels are already flat. The same
-                 * short-circuit applies to audible frames that only wiggle the
-                 * bars by a hair: the bar repaints cost a scene-graph animation
-                 * restart each, and a wall of ~identical frames keeps ratcheting
-                 * the renderer's working set with nothing visibly moving, so a
-                 * sub-epsilon movement is treated as no movement at all.
-                 */
-                const flat = peak <= 0.001 && !root.active;
-                let moved = flat;
-                if (!moved) {
-                    for (let i = 0; i < root.bars; i++) {
-                        if (Math.abs(out[i] - (root.levels[i] || 0)) > 0.015) {
-                            moved = true;
-                            break;
-                        }
+                let moved = false;
+                for (let i = 0; i < root.bars; i++) {
+                    if (Math.abs(out[i] - (root.levels[i] || 0)) > 0.015) {
+                        moved = true;
+                        break;
                     }
                 }
                 if (moved)
@@ -95,17 +105,21 @@ Singleton {
                 }
             }
         }
-        /** A crash while cava is still wanted earns one relaunch after a beat, never a tight respawn loop. */
-        onExited: if (root.wanted) relaunch.restart()
+        onExited: if (root.wanted && root.hot) relaunch.restart()
     }
 
     Timer {
         id: relaunch
         interval: 1500
-        onTriggered: if (root.wanted) cavaProc.running = true
+        onTriggered: if (root.wanted && root.hot) cavaProc.running = true
     }
 
-    /** Short debounce so inter-track gaps do not snap the morph back to the clock. */
+    Timer {
+        id: stopLinger
+        interval: 1500
+        onTriggered: if (!root.wanted || !root.hot) cavaProc.running = false
+    }
+
     Timer {
         id: idle
         interval: 450

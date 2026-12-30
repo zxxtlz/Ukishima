@@ -3,13 +3,6 @@ import Quickshell
 import Quickshell.Io
 pragma Singleton
 
-/**
- * Shared session flags persisted to a small JSON file and watched for external
- * change, so every Pill daemon (pill, lock) reads and writes the same
- * Do-Not-Disturb and Keep-Awake state live without a second notification server
- * or idle inhibitor. Toggling in one surface updates the others on the next file
- * event, and the state survives a daemon restart.
- */
 Singleton {
     id: root
 
@@ -20,7 +13,6 @@ Singleton {
     property alias mainDisplay: adapter.mainDisplay
     property alias expandTo: adapter.expandTo
     property alias showGlyphs: adapter.showGlyphs
-    //* Resting pill's clock icon, left of the time. Only drawn when showGlyphs is off — the two are alternatives in the same slot, \u6642 or a clock face.
     property alias clockIcon: adapter.clockIcon
     property alias paletteMode: adapter.paletteMode
     property alias wallpaperDir: adapter.wallpaperDir
@@ -28,52 +20,36 @@ Singleton {
     property alias wallpaperFps: adapter.wallpaperFps
     property alias wallpaperTransition: adapter.wallpaperTransition
     property alias uiScale: adapter.uiScale
-    //* The dock's own UI scale, independent of the pill's `uiScale`.
     property alias dockUiScale: adapter.dockUiScale
     property alias reduceMotion: adapter.reduceMotion
     property alias manualHue: adapter.manualHue
     property alias manualDark: adapter.manualDark
     property alias manualSat: adapter.manualSat
-    //* The dock's own manual hue — fully independent of the pill's manual flags.
     property alias dockManualHue: adapter.dockManualHue
     property alias dockManualSat: adapter.dockManualSat
     property alias dockManualDark: adapter.dockManualDark
-    //* Accent override: a "#rrggbb" hex that wins over the Light/Dark default, the
-    //* wallpaper accent and the manual hue for every warm token. Empty follows the scheme.
     property alias accentOverride: adapter.accentOverride
-    //* Text override: a "#rrggbb" hex that recolours the primary text family (cream/bright
-    //* on the pill, the dock's title copy) across the shell and the dock. Empty follows the scheme.
     property alias textOverride: adapter.textOverride
     property alias uiFont: adapter.uiFont
     property alias pillOpacity: adapter.pillOpacity
     property alias glass: adapter.glass
-    //* Text-visibility boost when transparency mode is on: 0 (off) to 1 (strong) — lifts the readability veil behind copy so pale text keeps contrast on bright wallpapers.
     property alias glassText: adapter.glassText
-    //* Pill animation feel: "standard"/"snap"/"float"/"bounce" — rescales the pill's own motion tokens.
     property alias motionStyle: adapter.motionStyle
     property alias autoHide: adapter.autoHide
-    //* Bottom dock: macOS-style pinned + running app bar on every monitor.
     property alias dockEnabled: adapter.dockEnabled
-    //* Dock hides below the screen edge and slides back up on bottom-edge hover; off keeps it reserved and always visible.
     property alias dockAutoHide: adapter.dockAutoHide
-    //* Dock palette theme, mirroring the pill's: "light"/"dark"/"dynamic"/"manual" — the dock resolves its own palette, independent of the pill's.
     property alias dockTheme: adapter.dockTheme
-    //* Dock pane depth: "transparent" lets the desktop glow through, "solid" paints the pane opaque.
     property alias dockStyle: adapter.dockStyle
-    //* Dock animation feel: "standard"/"snap"/"float"/"bounce" — independent of the pill's.
     property alias dockMotionStyle: adapter.dockMotionStyle
-    //* Minimal dock: icon-only chips with the small active dot, no inline title label.
     property alias dockMinimal: adapter.dockMinimal
     property alias topGap: adapter.topGap
     property alias appGap: adapter.appGap
-    //* Dock-to-window air as a fraction of the shipped 12px. 0 tucks the windows flush under the dock.
     property alias dockGap: adapter.dockGap
-    //* Pure-black pill surfaces: an override layered over whichever theme is active.
     property alias oled: adapter.oled
-    //* Pure-black dock surfaces: the dock's own OLED toggle, independent of the pill's.
     property alias dockOled: adapter.dockOled
     property alias recordCountdown: adapter.recordCountdown
     property alias recordDir: adapter.recordDir
+    property alias shotDir: adapter.shotDir
     property alias recordFps: adapter.recordFps
     property alias recordQuality: adapter.recordQuality
     property alias recordCursor: adapter.recordCursor
@@ -83,15 +59,6 @@ Singleton {
     property alias weatherCity: adapter.weatherCity
     property alias musicViz: adapter.musicViz
     property alias gameMode: adapter.gameMode
-    //* Game mode's snapshot slot per flag it disturbs. The first three are
-    //* load-bearing: GameMode.enter() writes them and leave() reads them back, so
-    //* dropping one does not throw -- the desktop just stays quiet after a game
-    //* because the pre-game value was never restored. They look identical to
-    //* gamePrevProfile below, which a pass that prunes "unused flags" could take
-    //* for dead, so it is one line away from taking the block with it. Prune per
-    //* flag, never as a group. gamePrevProfile holds the power profile (as a
-    //* string-encoded PowerProfile value) that game mode replaced with
-    //* Performance; "" means game mode did not change it.
     property alias gamePrevDnd: adapter.gamePrevDnd
     property alias gamePrevViz: adapter.gamePrevViz
     property alias gamePrevAwake: adapter.gamePrevAwake
@@ -107,26 +74,90 @@ Singleton {
     property alias styleSysmon: adapter.styleSysmon
     property alias styleScratch: adapter.styleScratch
     property alias styleLock: adapter.styleLock
-    //* Chrome variant for the "waybar" display: "flat" (edge-to-edge slab),
-    //* "rail" (two edge notches with the clock floating between), "islands" (no
-    //* slab, three floating group islands), "capsule" (one content-hugging centred
-    //* island) or "minimal" (modules over the wallpaper, no chrome). Only shown
-    //* while
-    //* waybar is selected.
     property alias styleWaybar: adapter.styleWaybar
+    property alias styleWidgetClock: adapter.styleWidgetClock
+    property alias styleWidgetCalendar: adapter.styleWidgetCalendar
+    property alias styleWidgetWeather: adapter.styleWidgetWeather
+    property alias styleWidgetMedia: adapter.styleWidgetMedia
+    property alias styleWidgetBattery: adapter.styleWidgetBattery
+    property alias styleWidgetSystem: adapter.styleWidgetSystem
+    property alias styleWidgetForecast: adapter.styleWidgetForecast
+    property alias styleWidgetUptime: adapter.styleWidgetUptime
+    property alias styleWidgetAgenda: adapter.styleWidgetAgenda
+    property alias styleWidgetNotes: adapter.styleWidgetNotes
+    property alias styleWidgetThermals: adapter.styleWidgetThermals
+    property alias styleWidgetStorage: adapter.styleWidgetStorage
+    property alias styleWidgetHackerNews: adapter.styleWidgetHackerNews
+    property alias widgetsEnabled: adapter.widgetsEnabled
+    property alias widgetClock: adapter.widgetClock
+    property alias widgetCalendar: adapter.widgetCalendar
+    property alias widgetWeather: adapter.widgetWeather
+    property alias widgetMedia: adapter.widgetMedia
+    property alias widgetBattery: adapter.widgetBattery
+    property alias widgetSystem: adapter.widgetSystem
+    property alias widgetClockX: adapter.widgetClockX
+    property alias widgetClockY: adapter.widgetClockY
+    property alias widgetClockScale: adapter.widgetClockScale
+    property alias widgetClockMode: adapter.widgetClockMode
+    property alias widgetCalendarX: adapter.widgetCalendarX
+    property alias widgetCalendarY: adapter.widgetCalendarY
+    property alias widgetCalendarScale: adapter.widgetCalendarScale
+    property alias widgetCalendarMode: adapter.widgetCalendarMode
+    property alias widgetWeatherX: adapter.widgetWeatherX
+    property alias widgetWeatherY: adapter.widgetWeatherY
+    property alias widgetWeatherScale: adapter.widgetWeatherScale
+    property alias widgetWeatherMode: adapter.widgetWeatherMode
+    property alias widgetMediaX: adapter.widgetMediaX
+    property alias widgetMediaY: adapter.widgetMediaY
+    property alias widgetMediaScale: adapter.widgetMediaScale
+    property alias widgetMediaMode: adapter.widgetMediaMode
+    property alias widgetBatteryX: adapter.widgetBatteryX
+    property alias widgetBatteryY: adapter.widgetBatteryY
+    property alias widgetBatteryScale: adapter.widgetBatteryScale
+    property alias widgetBatteryMode: adapter.widgetBatteryMode
+    property alias widgetSystemX: adapter.widgetSystemX
+    property alias widgetSystemY: adapter.widgetSystemY
+    property alias widgetSystemScale: adapter.widgetSystemScale
+    property alias widgetSystemMode: adapter.widgetSystemMode
+    property alias widgetForecast: adapter.widgetForecast
+    property alias widgetForecastX: adapter.widgetForecastX
+    property alias widgetForecastY: adapter.widgetForecastY
+    property alias widgetForecastScale: adapter.widgetForecastScale
+    property alias widgetForecastMode: adapter.widgetForecastMode
+    property alias widgetUptime: adapter.widgetUptime
+    property alias widgetUptimeX: adapter.widgetUptimeX
+    property alias widgetUptimeY: adapter.widgetUptimeY
+    property alias widgetUptimeScale: adapter.widgetUptimeScale
+    property alias widgetUptimeMode: adapter.widgetUptimeMode
+    property alias widgetAgenda: adapter.widgetAgenda
+    property alias widgetAgendaX: adapter.widgetAgendaX
+    property alias widgetAgendaY: adapter.widgetAgendaY
+    property alias widgetAgendaScale: adapter.widgetAgendaScale
+    property alias widgetAgendaMode: adapter.widgetAgendaMode
+    property alias widgetNotes: adapter.widgetNotes
+    property alias widgetNotesX: adapter.widgetNotesX
+    property alias widgetNotesY: adapter.widgetNotesY
+    property alias widgetNotesScale: adapter.widgetNotesScale
+    property alias widgetNotesMode: adapter.widgetNotesMode
+    property alias widgetThermals: adapter.widgetThermals
+    property alias widgetThermalsX: adapter.widgetThermalsX
+    property alias widgetThermalsY: adapter.widgetThermalsY
+    property alias widgetThermalsScale: adapter.widgetThermalsScale
+    property alias widgetThermalsMode: adapter.widgetThermalsMode
+    property alias widgetStorage: adapter.widgetStorage
+    property alias widgetStorageX: adapter.widgetStorageX
+    property alias widgetStorageY: adapter.widgetStorageY
+    property alias widgetStorageScale: adapter.widgetStorageScale
+    property alias widgetStorageMode: adapter.widgetStorageMode
+    property alias widgetHackerNews: adapter.widgetHackerNews
+    property alias widgetHackerNewsX: adapter.widgetHackerNewsX
+    property alias widgetHackerNewsY: adapter.widgetHackerNewsY
+    property alias widgetHackerNewsScale: adapter.widgetHackerNewsScale
+    property alias widgetHackerNewsMode: adapter.widgetHackerNewsMode
 
-    //* Right-click walk: the bar opens the collapsed pill, the media surface
-    //* and the timer as its three fixed stops, then these two, wrapping back to
-    //* the pill. An empty slot drops its stop from the walk instead of stalling
-    //* it, so both blank leaves right-click as pill <-> media <-> timer.
     property alias cycleSlot4: adapter.cycleSlot4
     property alias cycleSlot5: adapter.cycleSlot5
 
-    //* Expanded-pill modules: each hides one optional item from the hover row.
-    //* Everything core — workspaces, the wifi/bluetooth/battery cluster, the
-    //* clock, weather, notifications, mixer and clipboard — always draws. The
-    //* Appearance cog is deliberately not here: it is the only way into
-    //* settings, so a switch that hides it would hide the switch itself.
     property alias pillShowSysmon: adapter.pillShowSysmon
     property alias pillShowRecorder: adapter.pillShowRecorder
     property alias pillShowWallpaper: adapter.pillShowWallpaper
@@ -146,22 +177,18 @@ Singleton {
     //* File tray icon in the hover row: files kept by reference, dragged out into apps.
     property alias pillShowFileTray: adapter.pillShowFileTray
 
-        //* Session lock: show the avatar above the username on lockscreen/LockSurface.qml.
         property alias lockShowAvatar: adapter.lockShowAvatar
-        //* Session lock: show the wifi indicator on lockscreen/LockSurface.qml.
         property alias lockShowWifi: adapter.lockShowWifi
-        //* Session lock: show the battery indicator on lockscreen/LockSurface.qml.
         property alias lockShowBattery: adapter.lockShowBattery
 
-        //* Session lock: how hard the captured desktop is blurred behind the lock.
         property alias lockBlur: adapter.lockBlur
-        //* Session lock: "capture" grim-captures the desktop at lock time and blurs it, "wallpaper" uses the live wallpaper, "solid" paints an opaque backdrop.
         property alias lockBackground: adapter.lockBackground
-        //* Which lock to take: "hyprlock" on Hyprland, "swaylock" on niri, or "quickshell" for the built-in lockscreen. scripts/lock.sh applies the compositor-supported choice.
         property alias lockMethod: adapter.lockMethod
-        //* Path to the avatar image shown on the lockscreen. Empty = none, and the lock draws a person glyph.
         property alias lockAvatarPath: adapter.lockAvatarPath
+        property alias lockWallpaperPath: adapter.lockWallpaperPath
         property alias lockShowMedia: adapter.lockShowMedia
+        property alias lockFingerprint: adapter.lockFingerprint
+        property alias lockFace: adapter.lockFace
 
     FileView {
         id: file
@@ -171,7 +198,7 @@ Singleton {
         watchChanges: true
         printErrors: false
         onFileChanged: reload()
-        onAdapterUpdated: writeAdapter()
+        onAdapterUpdated: writeTimer.restart()
         onLoadFailed: function(error) {
             if (error === FileViewError.FileNotFound)
                 writeAdapter();
@@ -185,23 +212,14 @@ Singleton {
             property bool keepAwake: false
             property bool time12h: false
             property bool clockSeconds: false
-            //* Collapsed-pill face: "minimal" (glyph + time), "classic" (date + time), "system" (weekday, time, workspace, layout, battery), "status" (workspace bars, time, wifi bars, battery icon), "strip" (compact top-centre notch) or "waybar" (edge-to-edge top bar: workspaces + load left, clock centre, audio/radios/battery/inbox right, chevron to expand).
             property string mainDisplay: "minimal"
-            //* What the media card's Expand control opens: "media" keeps the surface as the main screen, "pill" swaps to the expanded pill. With auto-hide off, "media" also makes hovering the resting pill grow into the player.
             property string expandTo: "pill"
             property bool showGlyphs: true
-            //* Resting pill's clock icon, left of the time. Only drawn when showGlyphs is off — the two are alternatives in the same slot, \u6642 or a clock face.
             property bool clockIcon: true
             property string paletteMode: "static"
-            //* Explicit wallpaper folder override. Empty means autodetect: the dir wallpaper.sh last resolved (ukishima/wallpaper-dir state file), then ~/Pictures/Wallpapers. Lives in user state so an in-app update never clobbers a custom folder.
             property string wallpaperDir: ""
-            //* Still/video wallpaper scaling: awww --resize "no" (center), "crop" (cover), "fit" (contain) or "stretch", driving the strip's Cover/Contain/Stretch/Center control.
             property string wallpaperFit: "crop"
-            //* Live wallpaper playback FPS: 15/24/30/60 fps for mpvpaper video wallpapers.
             property int wallpaperFps: 60
-            //* awww transition used when a wallpaper is applied: none/simple/fade/
-            // left/right/top/bottom/wipe/wave/grow/center/outer/random. Defaults
-            // to wave at awww's normal speed.
             property string wallpaperTransition: "wave"
             property real uiScale: 1
             property real dockUiScale: 1
@@ -212,45 +230,28 @@ Singleton {
             property int dockManualHue: 30
             property bool dockManualDark: true
             property real dockManualSat: 0.5
-            //* Accent override: a "#rrggbb" hex that wins over the Light/Dark default, the
-            //* wallpaper accent and the manual hue for every warm token. Empty follows the scheme.
             property string accentOverride: ""
-            //* Text override: a "#rrggbb" hex that recolours the primary text family
-            //* (cream/bright on the pill, the dock's title copy). Empty follows the scheme.
             property string textOverride: ""
             property string uiFont: ""
             property real pillOpacity: 1
-            //* Transparency mode: translucent tinted slab over the desktop. Off restores the exact legacy flat gradient.
             property bool glass: true
-            //* Text-visibility boost when glass is on (0..1): lifts the readability veil behind copy so text keeps contrast on bright wallpapers. Persisted in the settings file like every other flag.
             property real glassText: 0
-            //* Pill animation feel: "standard"/"snap"/"float"/"bounce".
             property string motionStyle: "standard"
             property bool autoHide: true
-            //* Bottom dock: macOS-style pinned + running app bar on every monitor.
             property bool dockEnabled: true
-            //* Dock hides below the screen edge and slides back up on bottom-edge hover; off keeps it reserved and always visible.
             property bool dockAutoHide: true
-            //* Dock palette theme, mirroring the pill's: "light"/"dark"/"dynamic"/"manual".
             property string dockTheme: "dark"
-            //* Dock pane depth: "transparent" lets the desktop glow through, "solid" paints the pane opaque.
             property string dockStyle: "transparent"
-            //* Dock animation feel: "standard"/"snap"/"float"/"bounce".
             property string dockMotionStyle: "standard"
-            //* Minimal dock: icon-only chips with the small active dot, no inline title label.
             property bool dockMinimal: false
-            //* Top margin as a fraction of the shipped 8px. 0 sits the pill flush to the screen edge.
             property real topGap: 1
-            //* Pill-to-window band as a fraction of the shipped 12px. 0 tucks the windows flush under the pill.
             property real appGap: 1
-            //* Dock-to-window air as a fraction of the shipped 12px. 0 tucks the windows flush under the dock.
             property real dockGap: 1
-            //* Pure-black pill surfaces: an override layered over whichever theme is active.
             property bool oled: false
-            //* Pure-black dock surfaces: the dock's own OLED toggle, independent of the pill's.
             property bool dockOled: false
             property int recordCountdown: 5
             property string recordDir: ""
+            property string shotDir: ""
             property int recordFps: 60
             property string recordQuality: "high"
             property bool recordCursor: true
@@ -274,15 +275,89 @@ Singleton {
             property string styleScratch: "default"
             property string styleLock: "default"
             property string styleWaybar: "flat"
-            //* Drop closed surfaces after their own idle tier instead of holding them in RAM all session.
+            property string styleWidgetClock: "minimal"
+            property string styleWidgetCalendar: "minimal"
+            property string styleWidgetWeather: "minimal"
+            property string styleWidgetMedia: "minimal"
+            property string styleWidgetBattery: "minimal"
+            property string styleWidgetSystem: "minimal"
+            property string styleWidgetForecast: "minimal"
+            property string styleWidgetUptime: "minimal"
+            property string styleWidgetAgenda: "minimal"
+            property string styleWidgetNotes: "minimal"
+            property string styleWidgetThermals: "minimal"
+            property string styleWidgetStorage: "minimal"
+            property string styleWidgetHackerNews: "minimal"
+            property bool widgetsEnabled: true
+            property bool widgetClock: true
+            property bool widgetCalendar: true
+            property bool widgetWeather: false
+            property bool widgetMedia: false
+            property bool widgetBattery: false
+            property bool widgetSystem: false
+            property real widgetClockX: 0.022656
+            property real widgetClockY: 0.435606
+            property real widgetClockScale: 1.074
+            property string widgetClockMode: "dark"
+            property real widgetCalendarX: 0.022656
+            property real widgetCalendarY: 0.0475
+            property real widgetCalendarScale: 0.862
+            property string widgetCalendarMode: "dark"
+            property real widgetWeatherX: 0.836719
+            property real widgetWeatherY: 0.053125
+            property real widgetWeatherScale: 1.206
+            property string widgetWeatherMode: "dark"
+            property real widgetMediaX: 0.836719
+            property real widgetMediaY: 0.436097
+            property real widgetMediaScale: 1.03
+            property string widgetMediaMode: "dark"
+            property real widgetBatteryX: 0.022656
+            property real widgetBatteryY: 0.295216
+            property real widgetBatteryScale: 1.055
+            property string widgetBatteryMode: "dark"
+            property real widgetSystemX: 0.836719
+            property real widgetSystemY: 0.255247
+            property real widgetSystemScale: 1.085
+            property string widgetSystemMode: "dark"
+            property bool widgetForecast: false
+            property real widgetForecastX: 0.836719
+            property real widgetForecastY: 0.609798
+            property real widgetForecastScale: 1.075
+            property string widgetForecastMode: "dark"
+            property bool widgetUptime: false
+            property real widgetUptimeX: 0.022656
+            property real widgetUptimeY: 0.663158
+            property real widgetUptimeScale: 1.055
+            property string widgetUptimeMode: "dark"
+            property bool widgetAgenda: false
+            property real widgetAgendaX: 0.192578
+            property real widgetAgendaY: 0.487346
+            property real widgetAgendaScale: 1.205
+            property string widgetAgendaMode: "dark"
+            property bool widgetNotes: false
+            property real widgetNotesX: 0.192578
+            property real widgetNotesY: 0.386473
+            property real widgetNotesScale: 1.238
+            property string widgetNotesMode: "dark"
+            property bool widgetThermals: false
+            property real widgetThermalsX: 0.836719
+            property real widgetThermalsY: 0.747982
+            property real widgetThermalsScale: 1.146
+            property string widgetThermalsMode: "dark"
+            property bool widgetStorage: false
+            property real widgetStorageX: 0.192578
+            property real widgetStorageY: 0.19875
+            property real widgetStorageScale: 1.238
+            property string widgetStorageMode: "dark"
+            property bool widgetHackerNews: false
+            property real widgetHackerNewsX: 0.192578
+            property real widgetHackerNewsY: 0.586875
+            property real widgetHackerNewsScale: 1.071
+            property string widgetHackerNewsMode: "dark"
             property bool memorySaver: true
-            //* Wallpaper-tier idle in seconds when memorySaver is on; the other tiers scale off it.
             property real unloadSec: 30
-            //* Right-click stops 4 and 5, by surface name; "" drops the stop.
             property string cycleSlot4: ""
             property string cycleSlot5: ""
-            //* Expanded-pill modules (see Flags above). All true on a fresh install,
-            //* so nothing leaves the bar until asked.
             property bool pillShowSysmon: true
             property bool pillShowRecorder: true
             property bool pillShowWallpaper: true
@@ -294,24 +369,26 @@ Singleton {
             property bool pillShowUpdate: true
             property bool pillShowCompress: true
             property bool pillShowFileTray: true
-            //* Session lock: show the avatar above the username on lockscreen/LockSurface.qml.
             property bool lockShowAvatar: true
-            //* Session lock: show the wifi indicator on lockscreen/LockSurface.qml.
             property bool lockShowWifi: true
-            //* Session lock: show the battery indicator on lockscreen/LockSurface.qml.
             property bool lockShowBattery: true
-            //* Session lock: show the media player card under the clock on lockscreen/LockSurface.qml.
             property bool lockShowMedia: true
-            //* Session lock: how hard the captured desktop is blurred behind the lock.
+            property bool lockFingerprint: true
+            property bool lockFace: true
             property int lockBlur: 64
-            //* Session lock: "capture" grim-captures the desktop at lock time and blurs it, "wallpaper" uses the live wallpaper, "solid" paints an opaque backdrop.
             property string lockBackground: "capture"
-            //* Which lock to take: "hyprlock" on Hyprland, "swaylock" on niri, or "quickshell" for the built-in lockscreen. scripts/lock.sh applies the compositor-supported choice.
             property string lockMethod: "hyprlock"
-            //* Path to the avatar image shown on the lockscreen. Empty = none, and the lock draws a person glyph.
             property string lockAvatarPath: ""
+            property string lockWallpaperPath: ""
 
         }
+    }
+
+    Timer {
+        id: writeTimer
+
+        interval: 80
+        onTriggered: file.writeAdapter()
     }
 
 }

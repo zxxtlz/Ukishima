@@ -34,8 +34,9 @@ Explore the animated showcase, features and settings on the [Ukishima website](h
 ## Features
 
 - **Pill** — hovering expands it into a row of modules; surfaces open from the pill and fold back into it when dismissed. Right-clicking the pill cycles through the media surface, the timer, and up to two more surfaces chosen under **Settings → Interface → Right-click**.
-- **Dock** — pinned and running apps, hover magnification, window previews, auto-hide, and its own theme.
-- **Surfaces** — launcher, emoji, weather, calendar, media player, mixer, wallpaper browser and Wallhaven search, screen recorder, clipboard, Wi-Fi (with a scannable share QR), Bluetooth, battery, power menu, system monitor, scratchpad, file tray, profile and settings.
+- **Dock** — pinned and running apps, hover magnification, window thumbnail previews, auto-hide, and its own theme.
+- **Widgets** — 13 desktop widgets: Clock, Calendar, Weather, Forecast, Now Playing, Battery, System monitor, Uptime, Agenda, Notes, Thermals, Storage and Hacker News. Six styles, per-widget light/dark mode, drag/resize, and click/right-click actions.
+- **Surfaces** — launcher, emoji, weather, calendar, media player, mixer, utilities (screenshots, colour picker and quick toggles), wallpaper browser and Wallhaven search, screen recorder, clipboard, Wi-Fi (with a scannable share QR), Bluetooth, battery, power menu, system monitor, scratchpad, file tray, profile and settings.
 - **Audio EQ** — the sound surface carries a ten-band equalizer with live spectrum, bass/treble/widen shelves and AutoEQ headphone profiles, alongside per-app volume and mic gain.
 - **Wallpapers** — shuffled image wallpapers through `awww` with configurable transitions, video wallpapers through `mpvpaper`, a cover/contain/stretch/center fit, and a palette taken from the current wallpaper.
 - **Compositor-aware** — workspaces, window state, keyboard layout, lock backends and dependency checks follow Hyprland or niri. Hyprland-only features are hidden on niri.
@@ -106,6 +107,43 @@ Ukishima provides its own lockscreen and can also hand off to an external locker
 - **niri** — swaylock or Quickshell
 
 Choose a backend under **Settings → Lock screen**, then bind `~/.local/share/quickshell/ukishima/scripts/lock.sh` to a shortcut.
+
+### Biometric unlock
+
+Fingerprint and face unlock are optional. Ukishima uses its own PAM stacks for them, so you do not need to edit `/etc/pam.d`. The toggles appear only when the Quickshell lockscreen is selected and the tool, its PAM module, and an enrollment for your user are present; the lock prompt follows the same probe. The password field always stays available. After three failed biometric attempts in one lock session, both biometric prompts stop and the password is required.
+
+**Fingerprint (`fprintd`)**
+
+1. Install `fprintd` plus the `pam_fprintd` module if your distro splits it out, and any vendor libfprint driver your sensor needs:
+
+   ```sh
+   # Arch
+   sudo pacman -S fprintd
+   # Fedora
+   sudo dnf install fprintd fprintd-pam
+   # Debian / Ubuntu
+   sudo apt install fprintd libpam-fprintd
+   ```
+
+2. Enroll and test a fingerprint:
+
+   ```sh
+   fprintd-enroll
+   fprintd-verify
+   fprintd-list "$USER"
+   ```
+
+3. `fprintd.service` is normally D-Bus activated; `systemctl status fprintd` should show it running after use.
+4. Enable **Settings → Lock screen → Fingerprint unlock**.
+
+**Face (`gaze`)**
+
+1. Install Gaze from the Gundu Labs repositories, or `gaze-bin` from the AUR on Arch. Without TPM 2.0, pass `--plaintext-templates` to the installer.
+2. Make sure the daemon is running and enabled: `sudo systemctl enable --now gazed.service`.
+3. Enroll a face with `gaze add-face default` (or follow `gaze setup`), then check it with `gaze test` and `gaze doctor`.
+4. Enable **Settings → Lock screen → Face unlock**.
+
+Both probes run at lock time, so finishing enrollment later needs no change in Ukishima; the next lock picks it up.
 
 ## Update
 

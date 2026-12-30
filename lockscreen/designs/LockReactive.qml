@@ -1,11 +1,6 @@
 import QtQuick
 import ".."
 
-/**
- * Reactive — a technical readout: a faint registration grid in the top-left,
- * corner ticks, a split clock with a red colon, and the glyph bay on the right.
- * Adapted from Chaldea's reactive relay-tiles study.
- */
 Item {
     id: root
 
@@ -401,7 +396,7 @@ Item {
                 anchors.right: batteryHolder.left
                 anchors.rightMargin: 16 * root.s
                 anchors.verticalCenter: parent.verticalCenter
-                visible: root.host ? root.host.showWifi && wifiDev !== null : false
+                visible: root.host ? root.host.showWifi : false
             }
 
             Item {

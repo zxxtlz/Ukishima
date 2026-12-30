@@ -2,27 +2,8 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../lib/pins.js" as Pins
 
-/**
- * cliphist bridge: keeps a warm in-memory snapshot of the clipboard history so
- * the clipboard surface opens instantly without shelling out on demand. A
- * wl-paste watcher fires on every clipboard change. While the clipboard surface
- * is open, after a short debounce the thumbnail script regenerates missing
- * image previews (and prunes stale ones), then `cliphist list` is re-read into
- * `entries` — live streaming while the user is looking at the list. While the
- * surface is closed the change only marks the snapshot `dirty` and nothing is
- * spawned; the next open re-pulls through refresh(). Thumbnails are written
- * before the list lands so image delegates never bind to a not-yet-existing
- * file. A change arriving while the pipeline runs sets `pending` (or `dirty`
- * when closed) and replays once the list lands, so no clipboard event is ever
- * silently dropped; the watcher respawns through a cooldown timer if wl-paste
- * dies.
- *
- * Entries are plain objects: { id, preview, isImage, meta, label, sizeLabel,
- * thumb } where meta is cliphist's raw binary descriptor ("245 KiB png
- * 1920x1080"), label/sizeLabel its display split ("png 1920×1080" / "245 KiB")
- * and thumb the absolute path of the cached preview png (empty for text).
- */
 Singleton {
     id: root
 
@@ -30,19 +11,88 @@ Singleton {
     readonly property int count: entries.length
     property bool pending: false
 
-    /**
-     * The clipboard surface passes this to its `active` state so a change
-     * landing while the surface is closed is deferred instead of spawning the
-     * thumbnail script + cliphist list in the background all day.
-     */
     property bool surfaceOpen: false
 
-    /**
-     * A clipboard change arrived while the surface was closed. refresh()
-     * clears it, so the snapshot is authoritative again once it finishes a
-     * pull (whether from a live change or from opening the surface).
-     */
     property bool dirty: true
+
+    readonly property string stateDir: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")) + "/ukishima"
+    readonly property string pinsFile: root.stateDir + "/clipboard-pins.json"
+    readonly property string pinsDir: root.stateDir + "/clipboard-pins"
+
+    property var pins: []
+
+    function reloadPins() {
+        var parsed = [];
+        try {
+            var t = pinFile.text();
+            if (t && t.trim().length > 0)
+                parsed = JSON.parse(t);
+        } catch (e) {
+            parsed = [];
+        }
+        root.pins = Pins.normalize(parsed);
+    }
+
+    function persistPins() {
+        pinFile.setText(JSON.stringify(root.pins));
+    }
+
+    function togglePin(entry) {
+        if (!entry)
+            return;
+        if (entry.isImage) {
+            if (entry.pinned) {
+                var pin = Pins.imageFor(root.pins, entry.srcId);
+                root.pins = Pins.removeImage(root.pins, entry.srcId);
+                root.persistPins();
+                if (pin) {
+                    rmPin.command = ["rm", "-f", "--", pin.file];
+                    rmPin.running = true;
+                }
+            } else {
+                root.pinImage(entry);
+            }
+            return;
+        }
+        var text = entry.pinned ? entry.pinText : entry.preview;
+        root.pins = Pins.toggle(root.pins, text, 20);
+        root.persistPins();
+    }
+
+    function pinImage(entry) {
+        if (pinProc.running)
+            return;
+        pinProc.entry = entry;
+        pinProc.command = ["sh", "-c",
+            "dir=$1; id=$2; mkdir -p -- \"$dir\" || exit 1; "
+            + "f=$(mktemp -- \"$dir/pin-$id-XXXXXX\") || exit 1; "
+            + "if printf '%s' \"$id\" | cliphist decode > \"$f\"; then printf '%s' \"$f\"; "
+            + "else rm -f -- \"$f\"; exit 1; fi",
+            "ukishima-pin-image", root.pinsDir, String(entry.id)];
+        pinProc.running = true;
+    }
+
+    function imageMime(label) {
+        var ext = String(label || "").split(" ")[0].toLowerCase();
+        if (ext === "jpg" || ext === "jpeg")
+            return "image/jpeg";
+        if (ext === "svg")
+            return "image/svg+xml";
+        return ext.length > 0 ? "image/" + ext : "";
+    }
+
+    function copyPin(entry) {
+        if (entry && entry.isImage) {
+            var mime = entry.mime || "";
+            if (mime.length > 0)
+                Quickshell.execDetached(["sh", "-c", "wl-copy -t \"$1\" < \"$2\"", "_", mime, entry.thumb]);
+            else
+                Quickshell.execDetached(["sh", "-c", "wl-copy < \"$1\"", "_", entry.thumb]);
+            return;
+        }
+        var text = entry && entry.pinText !== undefined ? entry.pinText : entry;
+        Quickshell.execDetached(["sh", "-c", "printf '%s' \"$1\" | wl-copy", "_", String(text)]);
+    }
 
     readonly property string thumbDir: (Quickshell.env("XDG_CACHE_HOME") || (Quickshell.env("HOME") + "/.cache")) + "/ukishima/cliphist-thumbs/"
     readonly property string thumbScript: Config.hyprPath("scripts", "cliphist-thumbs.sh")
@@ -67,13 +117,6 @@ Singleton {
         wipeProc.running = true;
     }
 
-    /**
-     * Deletes are queued through a tracked process and any refresh is held
-     * until the queue drains: a fire-and-forget delete racing an in-flight
-     * `cliphist list` used to resurrect the removed entry from the stale
-     * snapshot. The local prune stays optimistic so the row vanishes
-     * immediately.
-     */
     property var delQueue: []
 
     function remove(entry) {
@@ -200,6 +243,57 @@ Singleton {
                 }
             }
         }
+    }
+
+    FileView {
+        id: pinFile
+        path: root.pinsFile
+        blockLoading: true
+        printErrors: false
+        onLoaded: root.reloadPins()
+        onLoadFailed: function(error) {
+            if (error === FileViewError.FileNotFound)
+                createPins.running = true;
+        }
+    }
+
+    Process {
+        id: createPins
+        command: ["sh", "-c",
+            "dir=$1; target=$2; mkdir -p -- \"$dir\"; [ -e \"$target\" ] || printf '[]' > \"$target\"",
+            "ukishima-pins", root.stateDir, root.pinsFile]
+        onExited: function(exitCode) {
+            if (exitCode === 0)
+                pinFile.reload();
+        }
+    }
+
+    Process {
+        id: pinProc
+        property var entry: null
+
+        stdout: StdioCollector {
+            onStreamFinished: {
+                var path = this.text.trim();
+                var e = pinProc.entry;
+                pinProc.entry = null;
+                if (!e || path.length === 0)
+                    return;
+                root.pins = Pins.addImage(root.pins, {
+                    kind: "image",
+                    srcId: String(e.id),
+                    file: path,
+                    label: e.label,
+                    sizeLabel: e.sizeLabel,
+                    mime: root.imageMime(e.label)
+                }, 20);
+                root.persistPins();
+            }
+        }
+    }
+
+    Process {
+        id: rmPin
     }
 
     Component.onCompleted: refresh()

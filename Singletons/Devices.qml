@@ -40,17 +40,10 @@ Singleton {
      */
     property var ddcMonitors: []
 
-    /** True once an internal backlight has been found under /sys/class/backlight. */
     property bool backlightPresent: false
 
-    /** Current internal-backlight level, 0..100. */
     property int backlightPct: 75
 
-    /**
-     * Loads the persisted vibrance percent and applies it once, so the saved
-     * tint is restored on boot. Singletons init lazily, so a startup caller
-     * must reference this for the restore to fire.
-     */
     function restore() {
         var raw = vibState.text();
         var v = parseInt((raw || "40").trim());
@@ -59,10 +52,6 @@ Singleton {
             applyVibrance(root.vibrance);
     }
 
-    /**
-     * Sets the screen vibrance to `pct` percent: pushes it to nvibrant and
-     * persists it to the state file. `vibrance` mirrors the last set value.
-     */
     function setVibrance(pct) {
         root.vibrance = Math.round(pct);
         applyVibrance(pct);
@@ -98,13 +87,6 @@ Singleton {
             "_", root.stateFile, String(Math.round(pct))]);
     }
 
-    /**
-     * Probes for brightness controls when the mixer opens. DDC (external-monitor)
-     * detection only runs when more than one monitor is connected AND ddcutil is
-     * installed — on a single-monitor machine ddcutil is never invoked, avoiding
-     * redundant/duplicate faders for the one panel. The internal backlight is
-     * probed regardless.
-     */
     function detect() {
         var count = Quickshell.screens.length;
         if (count > 1) {
@@ -121,20 +103,11 @@ Singleton {
             String(pct), "--bus", bus, "--noverify"]);
     }
 
-    /**
-     * Sets the internal laptop backlight to `pct` percent via brightnessctl.
-     * No-op effect on machines without /sys/class/backlight (brightnessctl
-     * simply finds no device), and inert when brightnessctl is absent.
-     */
     function setBacklight(pct) {
         root.backlightPct = Math.round(Math.max(1, Math.min(100, pct)));
         Quickshell.execDetached(["brightnessctl", "set", root.backlightPct + "%"]);
     }
 
-    /**
-     * Parses a `ddcutil getvcp --brief` line, returning the current brightness
-     * percent or -1 when no value is present.
-     */
     function parseBrightness(text) {
         var m = text.match(/C\s+(\d+)\s+/);
         return m ? parseInt(m[1], 10) : -1;

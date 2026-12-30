@@ -15,17 +15,19 @@ Singleton {
     property var userDismissed: ({})
     property var expireAt: ({})
     property var hookedIds: ({})
+    property bool clearing: false
 
     readonly property var tracked: server.trackedNotifications.values
-    readonly property int count: tracked.length + history.length
+    readonly property int count: clearing ? 0 : tracked.length + history.length
 
-    /** The toast actually shown is the newest popup; critical flags whether it must never be covered. */
     readonly property bool toastCritical: {
         var p = popups;
         return p.length > 0 && p[p.length - 1].urgency === NotificationUrgency.Critical;
     }
 
     readonly property int unread: {
+        if (root.clearing)
+            return 0;
         var u = 0;
         for (var i = 0; i < tracked.length; i++)
             if (!seenIds[tracked[i].id]) u++;
@@ -33,6 +35,8 @@ Singleton {
     }
 
     readonly property var groups: {
+        if (root.clearing)
+            return [];
         var map = {};
         var order = [];
         for (var i = 0; i < tracked.length; i++) {
@@ -97,42 +101,10 @@ Singleton {
         return "";
     }
 
-    /**
-     * Reduce a notification image to something that still resolves after the
-     * notification is gone, or "" if nothing about it will.
-     *
-     * A Notification's `image` is a Quickshell image-provider handle --
-     * image://qsimage/<provider>/<request> -- and the provider owns the pixels.
-     * The handle lives exactly as long as the Notification object does: on
-     * close, Quickshell frees the image and that handle is dead permanently. It
-     * is not a path and nothing can re-derive it.
-     *
-     * That is a trap for the history specifically, because the snapshot is taken
-     * from inside the `closed` handler -- the precise instant the handle dies.
-     * Storing it there produced a permanently broken source. Worse, it took the
-     * early return in iconFor(), so the row never fell back to the themed app
-     * icon: the Image stayed `visible` on a non-empty source, loaded nothing,
-     * and the fallback dot beside it is keyed off `!image.visible`, so the tile
-     * rendered blank. Every re-render of that row logged "unknown handle", and
-     * because clearing filters the history and thereby rebuilds those rows, one
-     * clear re-requested every dead handle at once. Hence it arriving in bursts
-     * on clear.
-     *
-     * So a handle is never persisted. These do resolve on their own later, with
-     * no live object behind them, and are kept: a theme icon name, which
-     * iconFor() turns into a path via Quickshell.iconPath; a file:// URL or
-     * absolute path; and any other absolute URL (http, qrc). Everything else is
-     * dropped, and iconFor() falls through to appIcon / desktopEntry / the app
-     * name, which is the icon the user would have seen regardless.
-     */
     function durableImage(u) {
         var s = (u === undefined || u === null) ? "" : String(u);
         if (s.length === 0)
             return "";
-        // Case-insensitive: URL schemes are, and the invariant that matters is
-        // that no handle is ever persisted, so it must not depend on the casing
-        // the provider happens to emit. (The icon-name test below stays
-        // case-sensitive to match iconFor(), which reads it the same way.)
         if (/^image:\/\/qsimage\//i.test(s))
             return "";
         if (s.indexOf("image://icon/") === 0)
@@ -144,13 +116,6 @@ Singleton {
         return "";
     }
 
-    /**
-     * Blank the dead handles out of history snapshotted before durableImage()
-     * existed, so a session already holding them stops re-requesting on every
-     * rebuild. Called from the server's onCompleted, which `keepOnReload` re-runs
-     * on each reload, so a live shell picks this up on its next reload rather
-     * than needing a restart. A no-op once history is empty or already clean.
-     */
     function scrubHistory() {
         var h = root.history;
         if (!h || h.length === 0)
@@ -189,11 +154,6 @@ Singleton {
         root.history = root.history.filter(function(h) { return !gone[h.id]; });
     }
 
-    /**
-     * Focus the app's window (workspace switch included) by matching the
-     * notification's desktopEntry/appName against the live window classes. Goes
-     * through the compositor seam so it works on niri as well as Hyprland.
-     */
     function raiseWindow(n) {
         if (!n) return;
         var token = String(n.desktopEntry && n.desktopEntry.length ? n.desktopEntry : (n.appName || "")).toLowerCase();
@@ -209,10 +169,6 @@ Singleton {
         }
     }
 
-    /**
-     * Open the app behind a notification: invoke its default action when present,
-     * then jump to the app's window, mirroring stock notification-center behavior.
-     */
     function activateNotif(n) {
         if (!n) return;
         var acts = n.actions || [];
@@ -225,10 +181,17 @@ Singleton {
         raiseWindow(n);
     }
 
-    /** Inbox-row entry wrapper: activate the app, then dismiss the entry. */
     function activateEntry(e) {
         if (!e || !e.n) return;
         activateNotif(e.n);
+        dismissEntry(e);
+    }
+
+    function invokeEntryAction(e, act) {
+        if (!e || !act) return;
+        act.invoke();
+        if (act.identifier === "default")
+            raiseWindow(e.n);
         dismissEntry(e);
     }
 
@@ -250,26 +213,41 @@ Singleton {
     }
 
     function clearAll() {
-        var l = tracked.slice();
-        var d = Object.assign({}, userDismissed);
-        for (var i = 0; i < l.length; i++) d[l[i].id] = true;
+        if (root.clearing)
+            return;
+        var l = root.tracked.slice();
+        var d = Object.assign({}, root.userDismissed);
+        for (var i = 0; i < l.length; i++)
+            d[l[i].id] = true;
+        root.clearing = true;
         root.userDismissed = d;
-        for (var j = 0; j < l.length; j++) l[j].dismiss();
         root.history = [];
         root.popups = [];
+        root.expandedApps = {};
+        for (var j = 0; j < l.length; j++)
+            l[j].dismiss();
+        var b = Object.assign({}, root.arrivalMs);
+        var c = Object.assign({}, root.expireAt);
+        var h = Object.assign({}, root.hookedIds);
+        var du = Object.assign({}, root.userDismissed);
+        for (var k = 0; k < l.length; k++) {
+            var id = l[k].id;
+            delete b[id];
+            delete c[id];
+            delete h[id];
+            delete du[id];
+        }
+        root.arrivalMs = b;
+        root.expireAt = c;
+        root.hookedIds = h;
+        root.userDismissed = du;
+        root.clearing = false;
     }
 
     function removePopup(n) {
         root.popups = root.popups.filter(function(p) { return p !== n; });
     }
 
-    /**
-     * Drop every pending popup at once. Used when a transient OSD covers a
-     * non-critical toast: the toast is retired permanently instead of
-     * reappearing when the OSD ends and looking like a second notification.
-     * The notification itself stays tracked, so the inbox and unread dot
-     * still show it.
-     */
     function clearPopups() {
         root.popups = [];
     }
@@ -280,15 +258,9 @@ Singleton {
         root.expandedApps = e;
     }
 
-    /**
-     * Bind the history-snapshot handler to a notification's `closed` signal once.
-     * `keepOnReload` re-runs Component.onCompleted on every QS reload over the
-     * still-tracked notifications, so the id set gates re-hooks: without it each
-     * reload would stack another handler and a single close would push duplicate
-     * history rows. The id is cleared inside the handler so a later notification
-     * reusing the id re-hooks cleanly.
-     */
     function hookClosed(n) {
+        if (root.clearing)
+            return;
         if (root.hookedIds[n.id])
             return;
         var hooked = Object.assign({}, root.hookedIds);
@@ -302,10 +274,6 @@ Singleton {
                     body: n.body,
                     appIcon: n.appIcon,
                     desktopEntry: n.desktopEntry,
-                    // Never n.image raw: it is a provider handle that this very
-                    // handler is firing on the close that kills it. See
-                    // durableImage() -- storing it raw left every history row
-                    // pointing at a freed image.
                     image: root.durableImage(n.image),
                     urgency: n.urgency,
                     ts: root.arrivalMs[n.id] || Date.now(),

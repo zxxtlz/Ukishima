@@ -18,10 +18,10 @@ Install these or the shell starts but breaks in places.
 | `nmcli` | `networkmanager` | the wifi surface |
 | `brightnessctl` | `brightnessctl` | internal laptop backlight control |
 | `awww + awww-daemon` | `awww` | the wallpaper backend (client and daemon) |
-| `curl + magick + python3 + ffmpeg` | `curl`, `imagemagick`, `python`, `ffmpeg` | wallpaper download, thumbnails, palette generation and video-wallpaper stills |
+| `curl + magick + python3 + ffmpeg` | `curl`, `imagemagick`, `python`, `ffmpeg` | wallpaper download, thumbnails, palette generation, video-wallpaper stills and Hacker News widget |
 | `cava` | `cava` | the rest-pill audio visualiser |
-| `cliphist + wl-paste` | `cliphist`, `wl-clipboard` | the clipboard history surface |
-| `slurp` | `slurp` | the window/region picker for screen recording |
+| `cliphist + wl-paste` | `cliphist`, `wl-clipboard` | the clipboard history surface, and the copy after a screenshot or colour pick |
+| `slurp` | `slurp` | the region/window picker for screen recording and the screenshot/colour tools |
 
 ## Optional
 
@@ -35,17 +35,19 @@ ones you actually want.
 | `mpvpaper` | animated / video wallpapers |
 | `matugen` | the dynamic wallpaper palette and the terminal colour theme |
 | `ddcutil` | monitor brightness via DDC (external display faders) |
-| `kdialog` / `zenity` | the native folder picker for the record output directory |
+| `kdialog` / `zenity` | the native folder picker for the record output directory and the screenshot folder |
 | `power-profiles-daemon` | the power-profile picker on the battery hover — the row shows "Not installed" without it, and it isn't needed on desktops |
 | `hyprlock` (Hyprland only) | optional external lock backend; the Quickshell lockscreen remains available without it |
 | `swaylock` (niri only) | optional external niri lock backend; the Quickshell lockscreen remains available without it |
-| `grim` | the screen capture behind the lock's capture backdrop — without it that backdrop falls back to the wallpaper |
+| `grim` | the screen capture behind the lock's capture backdrop and the utilities screenshot/colour tools — without it those report a failure |
 | `qrencode` | the Wi-Fi share QR card — without it the card reports the missing dependency |
 | `kitty` | live terminal palette reload via `kitty @ set-colors` (needs `allow_remote_control yes`, and `include ~/.cache/ukishima/kitty-colors` for persistence) |
 | `ghostty` | live terminal palette reload over D-Bus |
 | `fastfetch` | the recoloured system readout (needs `~/.config/fastfetch/config.jsonc.in`) |
 | `pipewire` | the audio EQ — it runs a dedicated filter-chain instance; playback and the mixer work without it |
 | `hypridle` | idle / DPMS lock integration alongside the built-in keep-awake (Hyprland) |
+| `fprintd` | fingerprint unlock on the lockscreen — install `fprintd` (plus `fprintd-pam` / `libpam-fprintd` if your distro splits the PAM module), enroll with `fprintd-enroll`, verify with `fprintd-verify`, then enable the lock-screen toggle (see [Biometric unlock](../README.md#biometric-unlock)) |
+| `gaze` (`gaze-bin` on Arch) | face unlock on the lockscreen — install from the Gundu Labs repos or `gaze-bin` from the AUR on Arch (without TPM 2.0 pass `--plaintext-templates` to the installer), enable `gazed.service`, enroll with `gaze add-face default` or `gaze setup`, check with `gaze test` and `gaze doctor`, then enable the lock-screen toggle (see [Biometric unlock](../README.md#biometric-unlock)) |
 
 ## Compositor notes
 

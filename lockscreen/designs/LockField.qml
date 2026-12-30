@@ -1,12 +1,6 @@
 import QtQuick
 import QtQuick.Effects
 
-/**
- * Visual password field for the lock designs. Input itself stays on
- * LockSurface's raw key handler (the only path that survives a WlSessionLock
- * without dropping characters); this only paints the dots, the prompt, the
- * error state and the enter button.
- */
 Item {
     id: root
 
@@ -17,10 +11,6 @@ Item {
     property color line: "#393630"
     property color ground: "#090909"
     readonly property bool isSharpCapture: root.host ? (root.host.background === "capture" && root.host.blurMax <= 16) : false
-    readonly property real effectiveGroundOpacity: isSharpCapture ? 0.90 : root.groundOpacity
-    //* Opacity of the dark plate under the prompt/dots. The line-only style
-    //* draws no fill at all, so over a sharp capture or a busy wallpaper the
-    //* 11-12px mono text and dots sat directly on whatever was behind them.
     property real groundOpacity: 0.55
     property bool boxed: false
     property bool showEnter: true
@@ -35,9 +25,6 @@ Item {
     implicitHeight: 44
     implicitWidth: 300
 
-    //* Readable plate under the prompt, dots and enter button. Kept for both
-    //* styles: the boxed variant only tinted white at 0.04 over whatever was
-    //* behind it, which is not a background on a sharp capture.
     Rectangle {
         anchors.fill: parent
         radius: Math.max(root.radius, 4)
@@ -72,7 +59,7 @@ Item {
 
         anchors.left: parent.left
         anchors.leftMargin: root.pad
-        anchors.right: enter.left
+        anchors.right: faceButton.left
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         clip: true
@@ -116,6 +103,24 @@ Item {
             font.pixelSize: 11
             font.letterSpacing: 1.4
         }
+    }
+
+    LockFaceButton {
+        id: faceButton
+
+        visible: root.ctx !== null && root.ctx.faceAvailable
+        anchors.right: enter.left
+        anchors.rightMargin: visible ? 8 : 0
+        anchors.verticalCenter: parent.verticalCenter
+        width: visible ? 26 : 0
+        height: 26
+        active: root.ctx !== null && root.ctx.faceScanning
+        ink: root.ink
+        muted: root.muted
+        accent: root.host && root.host.theme ? root.host.theme.accent : root.accent
+        line: root.line
+        onActivated: if (root.ctx)
+            root.ctx.engage()
     }
 
     Item {

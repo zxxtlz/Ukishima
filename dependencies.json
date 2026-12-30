@@ -84,7 +84,7 @@
       "id": "wallpaper-tools",
       "check": { "bins": ["curl", "magick", "python3", "ffmpeg"] },
       "pkg": ["curl", "imagemagick", "python", "ffmpeg"],
-      "why": "wallpaper download, thumbnails, palette generation and video-wallpaper stills"
+      "why": "wallpaper download, thumbnails, palette generation, video-wallpaper stills and Hacker News widget"
     },
     {
       "id": "cava",
@@ -94,15 +94,15 @@
     },
     {
       "id": "clipboard",
-      "check": { "bins": ["cliphist", "wl-paste"] },
+      "check": { "bins": ["cliphist", "wl-paste", "wl-copy"] },
       "pkg": ["cliphist", "wl-clipboard"],
-      "why": "the clipboard history surface"
+      "why": "the clipboard history surface, and the clipboard copy after a screenshot or colour pick"
     },
     {
       "id": "screen-record-picker",
       "check": { "bin": "slurp" },
       "pkg": ["slurp"],
-      "why": "the window/region picker for screen recording"
+      "why": "the region picker for screen recording and for the screenshot/colour tools"
     }
   ],
 
@@ -146,7 +146,7 @@
       "id": "folder-picker",
       "check": { "anyBin": ["kdialog", "zenity"] },
       "pkg": ["kdialog", "zenity"],
-      "why": "the native folder picker for the record output directory",
+      "why": "the native folder picker for the record output directory and the screenshot folder",
       "nudge": true
     },
     {
@@ -176,7 +176,7 @@
       "id": "grim",
       "check": { "bin": "grim" },
       "pkg": ["grim"],
-      "why": "the screen capture behind the lock's capture backdrop — without it that backdrop falls back to the wallpaper",
+      "why": "the screen capture behind the lock's capture backdrop and the utilities screenshot/colour tools — without it those fall back or report a failure",
       "nudge": true
     },
     {
@@ -216,6 +216,21 @@
       "check": { "bin": "hypridle" },
       "pkg": ["hypridle"],
       "why": "idle / DPMS lock integration alongside the built-in keep-awake"
+    },
+    {
+      "id": "fprintd",
+      "check": { "bin": "fprintd-verify" },
+      "pkg": ["fprintd"],
+      "why": "fingerprint unlock on the lockscreen — the password prompt still works without it"
+    },
+    {
+      "id": "gaze",
+      "check": { "bin": "gaze" },
+      "pkg": ["gaze"],
+      "pkgAlt": {
+        "pacman": ["gaze-bin"]
+      },
+      "why": "face unlock on the lockscreen (install Gaze from the Gundu Labs repos, or `gaze-bin` from the AUR on Arch, enable `gazed.service`, and enroll with `gaze add-face default` or `gaze setup`) — the password prompt and fingerprint still work without it"
     }
   ]
 }

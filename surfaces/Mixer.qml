@@ -5,26 +5,13 @@ import Quickshell.Services.Pipewire
 import "../Singletons"
 import "../components"
 
-/**
- * Mixer surface: header with the device pickers and Keep-Awake / Night-light /
- * Game-mode chips, and a row of four vertical ink-faders wired to real
- * hardware (brightness via ddcutil, vibrance via nvibrant, volume and mic via
- * Pipewire). Fills the lower body of the pill.
- */
 PillSurface {
     id: root
 
-    /**
-     * Mixer fader style, chosen on the Surface Styles page: "default" is the
-     * filament fader; the rest borrow the Chaldea slider tracks — "comb",
-     * "slats", "stipple", "weave".
-     */
     readonly property string style: ["comb", "slats", "stipple", "weave"].indexOf(Flags.styleMixer) >= 0 ? Flags.styleMixer : "default"
     readonly property bool styled: root.style !== "default"
-    /** Slats and weave lay the channels out as horizontal rows. */
     readonly property bool horizontalStyle: root.style === "slats" || root.style === "weave"
 
-    /** Chaldea designs sit on a flat 16*s inset, matching the media and sysmon layouts. */
     mTop: root.styled ? 16 : 13
     mLeft: root.styled ? 16 : 14
     mRight: root.styled ? 16 : 14
@@ -41,7 +28,6 @@ PillSurface {
         return Sound.label(node);
     }
 
-    /** Ask the pill to open another surface; wired so the header's music glyph can open Sound. */
     signal requestSurface(string name)
 
     property int focusIndex: -1
@@ -62,11 +48,6 @@ PillSurface {
     }
     readonly property bool surfaceHovered: hoverTracker.hovered
 
-    /**
-     * Tick centre of the focused fader, mapped into this mixer's root so the
-     * bead glides as keyboard/hover focus moves across the row. Layout deps are
-     * voided before mapToItem so the binding re-evaluates on resize (else stale).
-     */
     readonly property point focusTickPoint: {
         void root.width;
         void root.height;
@@ -81,11 +62,6 @@ PillSurface {
     ameForm: "tick"
     amePoint: focusTickPoint
 
-    /**
-     * Pointer-driven fader targeting. MouseArea hover is flaky on this
-     * layer-shell surface, so a non-blocking HoverHandler is the only hover
-     * source. Its pointer x maps to a fader column and drives keyboard focus.
-     */
     readonly property int hoverIndex: surfaceHovered && width > 0 && faders.length > 0
         && hoverTracker.point.position.y >= faderRow.y
         ? Math.max(0, Math.min(faders.length - 1, Math.floor(root.horizontalStyle
@@ -98,11 +74,6 @@ PillSurface {
         id: hoverTracker
     }
 
-    /**
-     * Brief keyboard-nav precedence: an arrow keypress latches focus for
-     * Motion.standard so a stray pointer move doesn't yank the target away
-     * mid-navigation. Hover resumes driving focus once it lapses.
-     */
     Timer {
         id: keyLatch
         interval: Motion.standard
@@ -114,10 +85,6 @@ PillSurface {
             root.openPicker = "";
     }
 
-    /**
-     * Nudge the focused fader by `deltaPct` percent. Returns true when a fader
-     * handled the step.
-     */
     function stepFocused(deltaPct) {
         if (focusIndex < 0)
             return false;
@@ -126,10 +93,6 @@ PillSurface {
         return true;
     }
 
-    /**
-     * Move keyboard focus across the fader row, wrapping at the ends. `dir` is +1
-     * (right) or -1 (left); a fresh focus lands on the first or last fader.
-     */
     function moveFocus(dir) {
         focusIndex = focusIndex < 0 ? (dir > 0 ? 0 : faders.length - 1)
                                     : (focusIndex + dir + faders.length) % faders.length;
@@ -163,12 +126,6 @@ PillSurface {
         objects: [root.sink, root.source].filter(Boolean)
     }
 
-    /**
-     * Keep the internal-backlight fader live: Devices.backlightPct is only
-     * written at startup and on drag, so keyboard changes (swayosd writing the
-     * same sysfs node) never showed up. The Backlight poller sees those writes
-     * within its 1s loop and this mirrors the reading into the fader's value.
-     */
     Connections {
         target: Backlight
         function onChanged() {
@@ -368,32 +325,16 @@ PillSurface {
                 onToggled: root.openPicker = root.openPicker === "in" ? "" : "in"
             }
             IconChip {
+                glyph: "wrench"
+                tipTitle: "Utilities"
+                tipDesc: "Screenshots, colour & quick toggles"
+                onToggled: root.requestSurface("utilities")
+            }
+            IconChip {
                 glyph: "music"
                 tipTitle: "Sound"
                 tipDesc: "Equalizer, apps & mic"
                 onToggled: root.requestSurface("sound")
-            }
-            IconChip {
-                glyph: "awake"
-                on: Flags.keepAwake
-                tipTitle: "Keep awake"
-                tipDesc: "Block sleep & screen-off"
-                onToggled: Flags.keepAwake = !Flags.keepAwake
-            }
-            IconChip {
-                glyph: "sun"
-                visible: Wm.caps.nightLight
-                on: Flags.nightLightMode !== "off"
-                tipTitle: "Night light"
-                tipDesc: "Warm the screen"
-                onToggled: NightLight.setMode(Flags.nightLightMode === "off" ? "on" : "off")
-            }
-            IconChip {
-                glyph: "gamepad"
-                on: Flags.gameMode
-                tipTitle: "Game mode"
-                tipDesc: Wm.caps.gameModeStrip ? "Strip effects, quiet the desktop" : "Quiet the desktop"
-                onToggled: Flags.gameMode = !Flags.gameMode
             }
         }
     }
@@ -571,10 +512,7 @@ PillSurface {
         readonly property real colW: width / Math.max(1, root.faderCount)
         readonly property real rowH: height / Math.max(1, root.faderCount)
 
-        // comb: the header divider is the field's only rule, so the top and the
-        // foot stay open rather than framing the faders twice.
 
-        // stipple: dotted column separators
         Repeater {
             model: root.style === "stipple" ? Math.max(0, root.faderCount - 1) : 0
 
@@ -598,7 +536,6 @@ PillSurface {
             }
         }
 
-        // slats / weave: channel rows
         Repeater {
             model: root.horizontalStyle ? root.faderCount : 0
 
@@ -807,11 +744,6 @@ PillSurface {
         }
     }
 
-    /**
-     * Chaldea chassis ticks, 10*s in from the card edge. This item sits inside
-     * the PillSurface margins, so the offsets cancel those insets to line up
-     * with the media card's ticks.
-     */
     Item {
         anchors.fill: parent
         visible: root.styled

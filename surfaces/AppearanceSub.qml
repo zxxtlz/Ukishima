@@ -4,15 +4,6 @@ import QtQuick
 import "../Singletons"
 import "../components"
 
-/**
- * 相 APPEARANCE sub-index: the appearance category inside Settings. Four tiles
- * carry the pill's look — THEME (light, dark, dynamic or manual), ACCENT (the
- * warm-colour override), GLASS (pill material and copy contrast) and FONT COLOUR
- * (the text-family override) — plus a SURFACE STYLES tile that opens the
- * per-surface variant pickers. Reached from the Settings index and folds back to
- * it on the back chevron or an empty click; picking a tile morphs into that
- * surface.
- */
 SettingsSurface {
     id: root
 
@@ -23,7 +14,8 @@ SettingsSurface {
         { item: accentTile, kind: "nav", surface: "accent" },
         { item: glassTile, kind: "nav", surface: "glass" },
         { item: fontColorTile, kind: "nav", surface: "fontcolor" },
-        { item: stylesTile, kind: "nav", surface: "surfacestyles" }
+        { item: stylesTile, kind: "nav", surface: "surfacestyles" },
+        { item: widgetsTile, kind: "nav", surface: "widgets" }
     ]
 
     glyph: "相"
@@ -76,6 +68,16 @@ SettingsSurface {
         glyph: "枠"
         name: "Surface Styles"
         sub: "Pill face, players, lock layout"
+
+        chevron: true
+    }
+
+    SettingsRow {
+        id: widgetsTile
+        surface: root
+        glyph: "飾"
+        name: "Widgets"
+        sub: "Home-screen clocks, media and stats"
         last: true
 
         chevron: true

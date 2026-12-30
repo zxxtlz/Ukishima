@@ -4,18 +4,8 @@ import QtQuick
 import "../Singletons"
 import "../components"
 import "../lib/util.js" as Util
+import "../lib/pins.js" as Pins
 
-/**
- * Clipboard surface: search field over the cliphist history, drawn as one of
- * the pill's surfaces. Entries come from the Cliphist singleton snapshot so the
- * list is populated as soon as the pill finishes morphing. Typing filters by
- * substring, Return copies the selected entry and closes, hovering a row
- * cross-fades a dismiss glyph that deletes it (Ctrl+X does the same for the
- * keyboard selection). Image entries render their cached thumbnail beside the
- * size label. Holding the 掃 glyph for the heat duration wipes the whole
- * history; progress sweeps along the header divider and drains on early
- * release.
- */
 PillSurface {
     id: root
 
@@ -27,12 +17,6 @@ PillSurface {
     property string query: ""
     property int selectedIndex: 0
 
-    /**
-     * Window-coordinate position of the last hover event that was allowed to
-     * move the selection. Rows sliding under a stationary cursor during
-     * keyboard scrolling produce hover events at an unchanged window position,
-     * which must not steal the keyboard selection.
-     */
     property point lastPointer: Qt.point(-1, -1)
 
     readonly property point caretPoint: {
@@ -49,19 +33,7 @@ PillSurface {
     ameForm: "caret"
     amePoint: Qt.point(caretX, caretY)
 
-    readonly property var results: {
-        var all = Cliphist.entries;
-        var q = query.trim().toLowerCase();
-        if (!q.length)
-            return all;
-        var out = [];
-        for (var i = 0; i < all.length; i++) {
-            var hay = (all[i].isImage ? all[i].label + " " + all[i].sizeLabel : all[i].preview).toLowerCase();
-            if (hay.indexOf(q) !== -1)
-                out.push(all[i]);
-        }
-        return out;
-    }
+    readonly property var results: Pins.merge(Cliphist.entries, Cliphist.pins, query)
 
     function focusField() { search.input.forceActiveFocus(); }
 
@@ -75,14 +47,27 @@ PillSurface {
     function activate() {
         if (results.length === 0 || selectedIndex < 0 || selectedIndex >= results.length)
             return;
-        Cliphist.copy(results[selectedIndex]);
+        var entry = results[selectedIndex];
+        if (entry.pinned)
+            Cliphist.copyPin(entry);
+        else
+            Cliphist.copy(entry);
         root.requestClose();
     }
 
     function removeAt(index) {
         if (index < 0 || index >= results.length)
             return;
-        Cliphist.remove(results[index]);
+        if (results[index].pinned)
+            Cliphist.togglePin(results[index]);
+        else
+            Cliphist.remove(results[index]);
+    }
+
+    function togglePinAt(index) {
+        if (index < 0 || index >= results.length)
+            return;
+        Cliphist.togglePin(results[index]);
     }
 
     onActiveChanged: {
@@ -106,7 +91,7 @@ PillSurface {
         s: root.s
         kanji: "控"
         placeholder: "Search clipboard"
-        counterText: root.results.length + " / " + Cliphist.count
+        counterText: root.results.length + " / " + (Cliphist.count + Cliphist.pins.length)
         onTextChanged: {
             root.query = text;
             root.selectedIndex = 0;
@@ -118,6 +103,9 @@ PillSurface {
             if (e.key === Qt.Key_X && (e.modifiers & Qt.ControlModifier)
                 && search.input.selectedText.length === 0) {
                 root.removeAt(root.selectedIndex);
+                e.accepted = true;
+            } else if (e.key === Qt.Key_P && (e.modifiers & Qt.ControlModifier)) {
+                root.togglePinAt(root.selectedIndex);
                 e.accepted = true;
             }
         }
@@ -230,6 +218,7 @@ PillSurface {
 
             readonly property var entry: root.results[index]
             readonly property bool selected: index === root.selectedIndex
+            readonly property bool pinned: entry !== undefined && entry.pinned === true
 
             HoverHandler {
                 id: rowHover
@@ -326,43 +315,71 @@ PillSurface {
                     font.features: { "tnum": 1 }
                 }
 
-                Item {
+                Row {
                     id: tail
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
-                    width: Math.max(ret.implicitWidth, dismiss.implicitWidth)
-                    height: Math.max(ret.implicitHeight, dismiss.implicitHeight)
+                    spacing: 6 * root.s
 
-                    Text {
-                        id: ret
-                        anchors.right: parent.right
+                    GlyphIcon {
+                        id: pinGlyph
                         anchors.verticalCenter: parent.verticalCenter
-                        opacity: row.selected && !rowHover.hovered ? 1 : 0
-                        text: "↵"
-                        color: Theme.vermLit
-                        font.family: Theme.font
-                        font.pixelSize: 12 * root.s
+                        width: 10 * root.s
+                        height: 10 * root.s
+                        opacity: row.pinned || rowHover.hovered ? 1 : 0
+                        name: "pin"
+                        color: row.pinned ? Theme.vermLit : (pinArea.containsMouse ? Theme.cream : Theme.dim)
+                        stroke: 1.8
                         Behavior on opacity { NumberAnimation { duration: Motion.fast } }
-                    }
-
-                    Text {
-                        id: dismiss
-                        anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                        opacity: rowHover.hovered ? 1 : 0
-                        text: "✕"
-                        color: dismissArea.containsMouse ? Theme.cream : Theme.dim
-                        font.pixelSize: 10 * root.s
-                        Behavior on opacity { NumberAnimation { duration: Motion.fast } }
+                        Behavior on color { ColorAnimation { duration: Motion.fast } }
 
                         MouseArea {
-                            id: dismissArea
+                            id: pinArea
                             anchors.fill: parent
                             anchors.margins: -6 * root.s
-                            enabled: rowHover.hovered
+                            enabled: row.pinned || rowHover.hovered
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: root.removeAt(row.index)
+                            onClicked: root.togglePinAt(row.index)
+                        }
+                    }
+
+                    Item {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Math.max(ret.implicitWidth, dismiss.implicitWidth)
+                        height: Math.max(ret.implicitHeight, dismiss.implicitHeight)
+
+                        Text {
+                            id: ret
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            opacity: row.selected && !rowHover.hovered ? 1 : 0
+                            text: "↵"
+                            color: Theme.vermLit
+                            font.family: Theme.font
+                            font.pixelSize: 12 * root.s
+                            Behavior on opacity { NumberAnimation { duration: Motion.fast } }
+                        }
+
+                        Text {
+                            id: dismiss
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            opacity: rowHover.hovered ? 1 : 0
+                            text: "✕"
+                            color: dismissArea.containsMouse ? Theme.cream : Theme.dim
+                            font.pixelSize: 10 * root.s
+                            Behavior on opacity { NumberAnimation { duration: Motion.fast } }
+
+                            MouseArea {
+                                id: dismissArea
+                                anchors.fill: parent
+                                anchors.margins: -6 * root.s
+                                enabled: rowHover.hovered
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.removeAt(row.index)
+                            }
                         }
                     }
                 }
